@@ -1,0 +1,51 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fitnix Backend - Health API
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+
+Resources:
+  FitnixHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowMethods:
+          - GET
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-health-${Stage}
+      CodeUri: services/_shared/
+      Handler: health.handler
+      Runtime: nodejs20.x
+      Architectures:
+        - arm64
+      MemorySize: 128
+      Timeout: 5
+      Environment:
+        Variables:
+          STAGE: !Ref Stage
+      Events:
+        HealthGet:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FitnixHttpApi
+            Path: /health
+            Method: GET
+
+Outputs:
+  ApiUrl:
+    Description: Base HTTP API URL
+    Value: !Sub https://${FitnixHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  HealthEndpoint:
+    Description: Health check endpoint URL
+    Value: !Sub https://${FitnixHttpApi}.execute-api.${AWS::Region}.amazonaws.com/health

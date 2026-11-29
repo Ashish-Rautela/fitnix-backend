@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug Lambda Local",
+      "type": "node",
+      "request": "launch",
+      "runtimeArgs": ["--inspect"],
+      "skipFiles": ["<node_internals>/**"],
+      "program": "${workspaceFolder}/scripts/local-invoke.mjs",
+      "env": { "STAGE": "dev" }
+    }
+  ]
+}

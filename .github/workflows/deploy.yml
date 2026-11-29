@@ -1,0 +1,60 @@
+name: Deploy Backend
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Target stage (dev | staging | prod)"
+        required: true
+        default: "prod"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run checks
+        run: npm test
+
+      - uses: aws-actions/setup-sam@v2
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: SAM build
+        run: sam build
+
+      - name: SAM deploy
+        run: |
+          STAGE="${{ github.event.inputs.stage || 'prod' }}"
+          sam deploy \
+            --stack-name "fitnix-backend-${STAGE}" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
+            --parameter-overrides "Stage=${STAGE}" \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
+
+      - name: Smoke test /health
+        run: |
+          STAGE="${{ github.event.inputs.stage || 'prod' }}"
+          HEALTH_URL=$(aws cloudformation describe-stacks \
+            --stack-name "fitnix-backend-${STAGE}" \
+            --query "Stacks[0].Outputs[?OutputKey=='HealthEndpoint'].OutputValue" \
+            --output text)
+          echo "HealthEndpoint=$HEALTH_URL"
+          curl -fsS --retry 3 --retry-delay 2 "$HEALTH_URL"

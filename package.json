@@ -1,0 +1,16 @@
+{
+  "name": "fitnix-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Fitnix – Multi-tenant Gym Management SaaS Backend",
+  "scripts": {
+    "lint": "echo 'TODO: configure linter'",
+    "test": "node --test scripts/health.test.mjs",
+    "deploy:dev": "echo 'TODO: deploy to dev'",
+    "deploy:prod": "echo 'TODO: deploy to prod'"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

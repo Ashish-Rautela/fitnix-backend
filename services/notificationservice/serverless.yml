@@ -1,0 +1,9 @@
+# notificationservice – serverless configuration placeholder
+service: vyayam-notificationservice
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'dev'}
+
+functions: {}

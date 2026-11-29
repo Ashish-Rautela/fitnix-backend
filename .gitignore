@@ -1,0 +1,12 @@
+node_modules/
+.serverless/
+.env
+.env.local
+.env.*.local
+*.log
+coverage/
+dist/
+.build/
+.aws-sam/
+.DS_Store
+Thumbs.db
