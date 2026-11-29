@@ -1,4 +1,4 @@
-# Vyayam – Backend
+# Fitnix – Backend
 
 Multi-tenant Gym Management SaaS backend built on AWS serverless.
 
@@ -16,79 +16,62 @@ Multi-tenant Gym Management SaaS backend built on AWS serverless.
 | Monitoring | Amazon CloudWatch |
 | Secrets | AWS Secrets Manager |
 | CI/CD | GitHub Actions |
+| IaC | AWS SAM |
 
 ## Repository Structure
 
 ```
 backend/
-├── .github/            GitHub Actions workflows & scripts
-├── .vscode/            VS Code debug configuration
-├── layers/dynamo/      Lambda layer for DynamoDB SDK
-├── scripts/            Dev/deploy helper scripts
+├── .github/workflows/    GitHub Actions CI/CD
+├── .vscode/              VS Code debug configuration
+├── layers/dynamo/        Lambda layer for DynamoDB SDK
+├── scripts/              Dev/deploy helper scripts + tests
 ├── services/
-│   ├── _infra/         Infrastructure-as-code scaffolding
-│   ├── _shared/        Shared utilities, middleware, types
-│   ├── identityservice/    Auth, accounts & roles
-│   ├── gymservice/         Gym profiles & config
-│   ├── memberservice/      Members & plans
-│   ├── staffservice/       Employees & trainers
-│   ├── attendanceservice/  Check-in / check-out
-│   ├── paymentservice/     Payments, dues & renewals
-│   ├── analyticsservice/   Growth, revenue & retention
-│   ├── crmservice/         Leads, referrals & conversions
+│   ├── _infra/           Infrastructure-as-code scaffolding
+│   ├── _shared/          Shared utilities, middleware, types
+│   ├── identityservice/  Auth, accounts & roles
+│   ├── gymservice/       Gym profiles & config
+│   ├── memberservice/    Members & plans
+│   ├── staffservice/     Employees & trainers
+│   ├── attendanceservice/ Check-in / check-out
+│   ├── paymentservice/   Payments, dues & renewals
+│   ├── analyticsservice/ Growth, revenue & retention
+│   ├── crmservice/       Leads, referrals & conversions
 │   ├── notificationservice/ WhatsApp, email, SMS (future)
-│   └── orchestrator/       Workflow orchestration (future)
+│   └── orchestrator/     Workflow orchestration (future)
+├── template.yaml         AWS SAM infrastructure definition
 ├── package.json
 └── .env.example
 ```
 
-## Service Internal Layout
+## Service Architecture
 
-Each service follows the same convention:
+Each service follows a **function-oriented** layout. Every Lambda lives in its own directory under `functions/`:
 
-| Directory | Purpose |
-|-----------|---------|
-| `functions/` | Lambda handler entry points |
-| `domain/` | Domain models and business rules |
-| `repositories/` | Data-access layer |
-| `services/` | Service-layer logic |
-| `schemas/` | Input/output validation schemas |
-| `events/handlers/` | Async event handlers (SQS, EventBridge) |
-| `tests/` | Unit and integration tests |
+```
+<service>/
+├── functions/
+│   ├── <functionA>/
+│   │   ├── index.mjs      # Lambda handler entry point
+│   │   └── schema.mjs     # Optional input/output validation
+│   └── <functionB>/
+│       └── index.mjs
+├── package.json
+├── serverless.yml
+└── README.md
+```
 
-Config per service: `serverless.yml`, `package.json`.
-
-## Shared (`_shared/`)
-
-| Directory | Purpose |
-|-----------|---------|
-| `database/` | DynamoDB client helpers |
-| `middleware/` | Common Lambda middleware |
-| `validation/` | Shared validators |
-| `utils/` | General utilities |
-| `events/` | Event publishing helpers |
-| `types/` | Shared type definitions |
-| `constants/` | App-wide constants |
-
-## Infrastructure (`_infra/`)
-
-| Directory | Purpose |
-|-----------|---------|
-| `dynamodb/` | Table definitions |
-| `lambda/` | Lambda configuration |
-| `api-gateway/` | API Gateway config |
-| `iam/` | IAM roles & policies |
-| `sqs/` | Queue definitions |
-| `eventbridge/` | Scheduled rules |
-| `s3/` | Bucket config |
-| `monitoring/` | CloudWatch alarms & dashboards |
+Shared code (DynamoDB helpers, middleware, validators, constants) lives in `_shared/` — not duplicated per service.
 
 ## Getting Started
 
 ```bash
-npm install        # install root deps
-# individual services installed separately
+npm install
+npm test
 ```
 
 Copy `.env.example` to `.env` and fill in the values before local development.
-"# fitnix-backend" 
+
+## Deployment
+
+Push to `main` triggers the GitHub Actions deploy workflow which runs `sam build` + `sam deploy`. Manual dispatch is also available with stage selection (dev / staging / prod).

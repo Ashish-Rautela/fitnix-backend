@@ -1,9 +1,11 @@
-# staffservice – serverless configuration placeholder
-service: vyayam-staffservice
+# staffservice â€“ serverless configuration
+service: fitnix-staffservice
 
 provider:
   name: aws
   runtime: nodejs20.x
   stage: ${opt:stage, 'dev'}
+  architecture: arm64
+  memorySize: 128
 
 functions: {}

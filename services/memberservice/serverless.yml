@@ -1,9 +1,11 @@
-# memberservice – serverless configuration placeholder
-service: vyayam-memberservice
+# memberservice â€“ serverless configuration
+service: fitnix-memberservice
 
 provider:
   name: aws
   runtime: nodejs20.x
   stage: ${opt:stage, 'dev'}
+  architecture: arm64
+  memorySize: 128
 
 functions: {}

@@ -1,9 +1,11 @@
-# crmservice – serverless configuration placeholder
-service: vyayam-crmservice
+# crmservice â€“ serverless configuration
+service: fitnix-crmservice
 
 provider:
   name: aws
   runtime: nodejs20.x
   stage: ${opt:stage, 'dev'}
+  architecture: arm64
+  memorySize: 128
 
 functions: {}
