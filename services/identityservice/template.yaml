@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Fitnix Auth Service (Cognito, Google OAuth 2.0, HTTP API, and Auth Lambdas)
+Description: Fitnix Auth & Health Service (Cognito, Google OAuth 2.0, HTTP API, and Lambdas)
 
 Parameters:
   Stage:
@@ -49,7 +49,6 @@ Globals:
       - arm64
     MemorySize: 128
     Timeout: 10
-    Role: !GetAtt IdentityLambdaRole.Arn
     Environment:
       Variables:
         STAGE: !Ref Stage
@@ -93,11 +92,9 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       CorsConfiguration:
-        AllowOrigins: !If
-          - AllowLocalhost
-          - - http://localhost:5173
-            - !Ref FrontendOrigin
-          - - !Ref FrontendOrigin
+        AllowOrigins:
+          - !Ref FrontendOrigin
+          - !If [AllowLocalhost, "http://localhost:5173", !Ref "AWS::NoValue"]
         AllowHeaders:
           - Content-Type
           - Authorization
@@ -192,16 +189,12 @@ Resources:
         - openid
         - email
         - profile
-      CallbackURLs: !If
-        - AllowLocalhost
-        - - http://localhost:5173/auth/callback
-          - !Ref OAuthCallbackUrl
-        - - !Ref OAuthCallbackUrl
-      LogoutURLs: !If
-        - AllowLocalhost
-        - - http://localhost:5173
-          - !Ref OAuthLogoutUrl
-        - - !Ref OAuthLogoutUrl
+      CallbackURLs:
+        - !Ref OAuthCallbackUrl
+        - !If [AllowLocalhost, "http://localhost:5173/auth/callback", !Ref "AWS::NoValue"]
+      LogoutURLs:
+        - !Ref OAuthLogoutUrl
+        - !If [AllowLocalhost, "http://localhost:5173", !Ref "AWS::NoValue"]
       ExplicitAuthFlows:
         - ALLOW_USER_PASSWORD_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
@@ -216,11 +209,27 @@ Resources:
         IdToken: minutes
         RefreshToken: days
 
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-health
+      Handler: _shared/health.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
+      Timeout: 5
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /health
+            Method: GET
+
   RegisterFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-register
       Handler: identityservice/functions/register/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -234,6 +243,7 @@ Resources:
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-verifyEmail
       Handler: identityservice/functions/verifyEmail/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -247,6 +257,7 @@ Resources:
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-resendVerification
       Handler: identityservice/functions/resendVerificationCode/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -260,6 +271,7 @@ Resources:
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-login
       Handler: identityservice/functions/login/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -273,6 +285,7 @@ Resources:
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-forgotPassword
       Handler: identityservice/functions/forgotPassword/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -286,6 +299,7 @@ Resources:
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-resetPassword
       Handler: identityservice/functions/resetPassword/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -299,6 +313,7 @@ Resources:
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-getCurrentUser
       Handler: identityservice/functions/getCurrentUser/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -314,6 +329,7 @@ Resources:
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-completeOnboarding
       Handler: identityservice/functions/completeOnboarding/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -329,6 +345,7 @@ Resources:
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-getUserGyms
       Handler: identityservice/functions/getUserGyms/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -344,6 +361,7 @@ Resources:
     Properties:
       FunctionName: !Sub fitnix-identity-${Stage}-switchGym
       Handler: identityservice/functions/switchGym/index.handler
+      Role: !GetAtt IdentityLambdaRole.Arn
       Events:
         Api:
           Type: HttpApi
@@ -369,3 +387,5 @@ Outputs:
     Value: !Sub https://${CognitoUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
   AuthApiUrl:
     Value: !Sub https://${IdentityHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  HealthEndpoint:
+    Value: !Sub https://${IdentityHttpApi}.execute-api.${AWS::Region}.amazonaws.com/health

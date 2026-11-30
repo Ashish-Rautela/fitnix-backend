@@ -192,12 +192,11 @@ npm test
 All Auth Service unit tests mock Cognito and DynamoDB clients via `createHandler({ cognitoClient, docClient })`.
 
 ### Automated CI/CD Deployment (GitHub Actions + CloudFormation)
-Pushing to `main` triggers [deploy.yml](../../.github/workflows/deploy.yml), which automatically:
+Pushing to `main` triggers [deploy.yml](../../.github/workflows/deploy.yml), which automatically detects changed services and deploys only what changed:
 1. Runs `npm install`, `npm run lint`, and `npm test`.
-2. Deploys `fitnix-infra-dynamodb-<stage>` from `services/_infra/dynamodb/template.yaml` via AWS CloudFormation.
-3. Deploys `fitnix-backend-<stage>` (`/health`) via AWS SAM.
-4. Runs `node scripts/stage-identity.mjs` and deploys `fitnix-identityservice-<stage>` from `services/identityservice/template.yaml` (Cognito User Pool, Cognito Domain, Google IdP, Public Client, HTTP API + JWT Authorizer, and all 10 Auth Lambdas).
-5. Prints `UserPoolId`, `UserPoolClientId`, `CognitoHostedUiBaseUrl`, and `AuthApiUrl` in the workflow summary.
+2. Deploys `fitnix-infra-dynamodb-<stage>` from `services/_infra/dynamodb/template.yaml` via AWS CloudFormation (only when DynamoDB template changes or the stack doesn't exist yet).
+3. Runs `node scripts/stage-identity.mjs` and deploys `fitnix-identityservice-<stage>` from `services/identityservice/template.yaml` (Cognito User Pool, Cognito Domain, Google IdP, Public Client, HTTP API + JWT Authorizer, `/health`, and all 10 Auth Lambdas).
+4. Smoke-tests `/health` and prints `UserPoolId`, `UserPoolClientId`, `CognitoHostedUiBaseUrl`, `AuthApiUrl`, and `HealthEndpoint` in the workflow summary.
 
 Set GitHub Repository Variable `DEPLOY_STAGE=prod` (or run `workflow_dispatch` with `stage: prod`) when moving to production to drop `http://localhost:5173` from CORS and OAuth callbacks automatically.
 

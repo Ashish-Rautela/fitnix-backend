@@ -5,13 +5,11 @@ import { fileURLToPath } from 'node:url';
 
 const ALL_TRUE = Object.freeze({
   dynamodb: true,
-  health: true,
   identityservice: true,
 });
 
 const ALL_FALSE = Object.freeze({
   dynamodb: false,
-  health: false,
   identityservice: false,
 });
 
@@ -31,19 +29,9 @@ export function detectChangedServices(changedFiles) {
     }
 
     if (
-      file === 'template.yaml' ||
-      file === 'services/_shared/health.mjs' ||
-      file === 'services/_shared/package.json'
-    ) {
-      result.health = true;
-    }
-
-    if (
       file.startsWith('services/identityservice/') ||
       file === 'scripts/stage-identity.mjs' ||
-      (file.startsWith('services/_shared/') &&
-        file !== 'services/_shared/health.mjs' &&
-        file !== 'services/_shared/package.json')
+      (file.startsWith('services/_shared/') && file !== 'services/_shared/package.json')
     ) {
       result.identityservice = true;
     }

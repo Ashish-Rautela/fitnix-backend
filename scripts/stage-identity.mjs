@@ -30,7 +30,6 @@ cpSync(
     recursive: true,
     filter: (src) =>
       !src.endsWith('package.json') &&
-      !src.endsWith('health.mjs') &&
       !src.endsWith('.gitkeep') &&
       !src.includes('node_modules'),
   }

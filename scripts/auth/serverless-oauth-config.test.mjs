@@ -99,6 +99,20 @@ test('CloudFormation / SAM templates exist and declare all Auth Lambdas, Cognito
   assert.doesNotMatch(authTemplate, /GOCSPX-[A-Za-z0-9_-]{10,}/);
   assert.doesNotMatch(authTemplate, /\.apps\.googleusercontent\.com/);
 
+  // SAM Globals.Function must not define Role (SAM forbids Role in Globals)
+  const globalsSection = authTemplate.split(/\r?\nResources:/)[0];
+  assert.doesNotMatch(globalsSection, /^\s+Role:/m);
+
+  // Every AWS::Serverless::Function must explicitly attach IdentityLambdaRole
+  const fnCount = [...authTemplate.matchAll(/Type:\s*AWS::Serverless::Function\b/g)].length;
+  const roleCount = [...authTemplate.matchAll(/Role:\s*!GetAtt IdentityLambdaRole\.Arn\b/g)].length;
+  assert.equal(fnCount, 11);
+  assert.equal(roleCount, fnCount);
+
+  // Health handler lives on the same IdentityHttpApi stack
+  assert.match(authTemplate, /Handler:\s*_shared\/health\.handler\b/);
+  assert.ok(existsSync(join(BACKEND_ROOT, 'services', '_shared', 'health.mjs')));
+
   const cfnHandlers = [...authTemplate.matchAll(/Handler:\s*(identityservice\/functions\/[^\s]+)/g)];
   assert.equal(cfnHandlers.length, 10);
   for (const [, handlerRef] of cfnHandlers) {
