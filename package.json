@@ -4,11 +4,15 @@
   "private": true,
   "type": "module",
   "description": "Fitnix – Multi-tenant Gym Management SaaS Backend",
+  "workspaces": [
+    "services/_shared",
+    "services/identityservice"
+  ],
   "scripts": {
-    "lint": "echo 'TODO: configure linter'",
-    "test": "node --test scripts/health.test.mjs",
-    "deploy:dev": "echo 'TODO: deploy to dev'",
-    "deploy:prod": "echo 'TODO: deploy to prod'"
+    "lint": "node scripts/lint.mjs",
+    "test": "node --test scripts/*.test.mjs scripts/auth/*.test.mjs",
+    "deploy:dev": "echo 'TODO: deploy all services to dev'",
+    "deploy:prod": "echo 'TODO: deploy all services to prod'"
   },
   "engines": {
     "node": ">=20"

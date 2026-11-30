@@ -1,0 +1,78 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Fitnix Backend - Shared DynamoDB Tables (GymCoreTable and SaaSBillingTable)
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+  GymCoreTableName:
+    Type: String
+    Default: ""
+  SaaSBillingTableName:
+    Type: String
+    Default: ""
+
+Conditions:
+  HasCustomGymCoreTable: !Not [!Equals [!Ref GymCoreTableName, ""]]
+  HasCustomSaaSBillingTable: !Not [!Equals [!Ref SaaSBillingTableName, ""]]
+
+Resources:
+  GymCoreTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !If
+        - HasCustomGymCoreTable
+        - !Ref GymCoreTableName
+        - !Sub fitnix-${Stage}-gym-core
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  SaaSBillingTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !If
+        - HasCustomSaaSBillingTable
+        - !Ref SaaSBillingTableName
+        - !Sub fitnix-${Stage}-saas-billing
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+Outputs:
+  GymCoreTableName:
+    Value: !Ref GymCoreTable
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-GymCoreTableName
+  GymCoreTableArn:
+    Value: !GetAtt GymCoreTable.Arn
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-GymCoreTableArn
+  SaaSBillingTableName:
+    Value: !Ref SaaSBillingTable
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-SaaSBillingTableName
+  SaaSBillingTableArn:
+    Value: !GetAtt SaaSBillingTable.Arn
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-SaaSBillingTableArn

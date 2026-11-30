@@ -1,0 +1,371 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fitnix Auth Service (Cognito, Google OAuth 2.0, HTTP API, and Auth Lambdas)
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+  GymCoreTableName:
+    Type: String
+    Default: fitnix-dev-gym-core
+  SaaSBillingTableName:
+    Type: String
+    Default: fitnix-dev-saas-billing
+  CognitoDomainPrefix:
+    Type: String
+  GoogleClientId:
+    Type: String
+    NoEcho: true
+    Default: REPLACE_WITH_GOOGLE_CLIENT_ID
+  GoogleClientSecret:
+    Type: String
+    NoEcho: true
+    Default: REPLACE_WITH_GOOGLE_CLIENT_SECRET
+  FrontendOrigin:
+    Type: String
+    Default: https://app.example.com
+  OAuthCallbackUrl:
+    Type: String
+    Default: https://app.example.com/auth/callback
+  OAuthLogoutUrl:
+    Type: String
+    Default: https://app.example.com
+  IncludeLocalhost:
+    Type: String
+    AllowedValues:
+      - "true"
+      - "false"
+    Default: "true"
+
+Conditions:
+  AllowLocalhost: !Equals [!Ref IncludeLocalhost, "true"]
+
+Globals:
+  Function:
+    CodeUri: src/
+    Runtime: nodejs20.x
+    Architectures:
+      - arm64
+    MemorySize: 128
+    Timeout: 10
+    Role: !GetAtt IdentityLambdaRole.Arn
+    Environment:
+      Variables:
+        STAGE: !Ref Stage
+        GYM_CORE_TABLE: !Ref GymCoreTableName
+        SAAS_BILLING_TABLE: !Ref SaaSBillingTableName
+        COGNITO_USER_POOL_ID: !Ref CognitoUserPool
+        COGNITO_CLIENT_ID: !Ref CognitoUserPoolClient
+        CORS_ALLOWED_ORIGIN: !If
+          - AllowLocalhost
+          - !Sub "http://localhost:5173,${FrontendOrigin}"
+          - !Ref FrontendOrigin
+
+Resources:
+  IdentityLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: GymCoreTableLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
+
+  IdentityHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: !If
+          - AllowLocalhost
+          - - http://localhost:5173
+            - !Ref FrontendOrigin
+          - - !Ref FrontendOrigin
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - Idempotency-Key
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowCredentials: false
+      Auth:
+        Authorizers:
+          CognitoJwtAuthorizer:
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPool}
+              audience:
+                - !Ref CognitoUserPoolClient
+            IdentitySource: "$request.header.Authorization"
+
+  CognitoUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub fitnix-${Stage}-user-pool
+      UsernameAttributes:
+        - email
+      UsernameConfiguration:
+        CaseSensitive: false
+      AutoVerifiedAttributes:
+        - email
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: "Fitnix - Verify your email"
+        EmailMessage: "Your Fitnix verification code is {####}."
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 7
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate:
+          - email
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+
+  CognitoUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref CognitoDomainPrefix
+      UserPoolId: !Ref CognitoUserPool
+
+  GoogleIdentityProvider:
+    Type: AWS::Cognito::UserPoolIdentityProvider
+    Properties:
+      UserPoolId: !Ref CognitoUserPool
+      ProviderName: Google
+      ProviderType: Google
+      ProviderDetails:
+        client_id: !Ref GoogleClientId
+        client_secret: !Ref GoogleClientSecret
+        authorize_scopes: "openid email profile"
+      AttributeMapping:
+        email: email
+        email_verified: email_verified
+        name: name
+        preferred_username: name
+        picture: picture
+        username: sub
+
+  CognitoUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    DependsOn: GoogleIdentityProvider
+    Properties:
+      ClientName: !Sub fitnix-${Stage}-web-client
+      UserPoolId: !Ref CognitoUserPool
+      GenerateSecret: false
+      SupportedIdentityProviders:
+        - COGNITO
+        - Google
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      CallbackURLs: !If
+        - AllowLocalhost
+        - - http://localhost:5173/auth/callback
+          - !Ref OAuthCallbackUrl
+        - - !Ref OAuthCallbackUrl
+      LogoutURLs: !If
+        - AllowLocalhost
+        - - http://localhost:5173
+          - !Ref OAuthLogoutUrl
+        - - !Ref OAuthLogoutUrl
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_USER_SRP_AUTH
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+
+  RegisterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-register
+      Handler: identityservice/functions/register/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/register
+            Method: POST
+
+  VerifyEmailFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-verifyEmail
+      Handler: identityservice/functions/verifyEmail/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/verify-email
+            Method: POST
+
+  ResendVerificationCodeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-resendVerification
+      Handler: identityservice/functions/resendVerificationCode/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/resend-verification
+            Method: POST
+
+  LoginFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-login
+      Handler: identityservice/functions/login/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/login
+            Method: POST
+
+  ForgotPasswordFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-forgotPassword
+      Handler: identityservice/functions/forgotPassword/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/forgot-password
+            Method: POST
+
+  ResetPasswordFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-resetPassword
+      Handler: identityservice/functions/resetPassword/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/reset-password
+            Method: POST
+
+  GetCurrentUserFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-getCurrentUser
+      Handler: identityservice/functions/getCurrentUser/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/me
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
+  CompleteOnboardingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-completeOnboarding
+      Handler: identityservice/functions/completeOnboarding/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/onboarding/complete
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
+  GetUserGymsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-getUserGyms
+      Handler: identityservice/functions/getUserGyms/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/gyms
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
+  SwitchGymFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-identity-${Stage}-switchGym
+      Handler: identityservice/functions/switchGym/index.handler
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref IdentityHttpApi
+            Path: /auth/gyms/switch
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
+Outputs:
+  UserPoolId:
+    Value: !Ref CognitoUserPool
+    Export:
+      Name: !Sub fitnix-identityservice-${Stage}-UserPoolId
+  UserPoolClientId:
+    Value: !Ref CognitoUserPoolClient
+    Export:
+      Name: !Sub fitnix-identityservice-${Stage}-UserPoolClientId
+  CognitoDomainPrefix:
+    Value: !Ref CognitoUserPoolDomain
+  CognitoHostedUiBaseUrl:
+    Value: !Sub https://${CognitoUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
+  AuthApiUrl:
+    Value: !Sub https://${IdentityHttpApi}.execute-api.${AWS::Region}.amazonaws.com

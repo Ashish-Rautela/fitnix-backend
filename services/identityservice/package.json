@@ -2,5 +2,18 @@
   "name": "@fitnix/identityservice",
   "version": "0.1.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "lint": "node ../../scripts/lint.mjs",
+    "test": "node --test ../../scripts/auth/*.test.mjs",
+    "package": "npx serverless package",
+    "deploy:dev": "npx serverless deploy --stage dev",
+    "deploy:staging": "npx serverless deploy --stage staging",
+    "deploy:prod": "npx serverless deploy --stage prod"
+  },
+  "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.600.0",
+    "@aws-sdk/client-dynamodb": "^3.600.0",
+    "@aws-sdk/lib-dynamodb": "^3.600.0"
+  }
 }

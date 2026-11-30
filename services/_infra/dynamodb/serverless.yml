@@ -1,0 +1,68 @@
+# DynamoDB tables shared across Fitnix microservices
+service: fitnix-infra-dynamodb
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'dev'}
+  region: ${opt:region, env:AWS_REGION, 'ap-south-1'}
+
+custom:
+  gymCoreTableName: ${env:GYM_CORE_TABLE, 'fitnix-${sls:stage}-gym-core'}
+  saasBillingTableName: ${env:SAAS_BILLING_TABLE, 'fitnix-${sls:stage}-saas-billing'}
+
+resources:
+  Resources:
+    GymCoreTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.gymCoreTableName}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+
+    SaaSBillingTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.saasBillingTableName}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+
+  Outputs:
+    GymCoreTableName:
+      Value: !Ref GymCoreTable
+      Export:
+        Name: ${self:service}-${sls:stage}-GymCoreTableName
+    GymCoreTableArn:
+      Value: !GetAtt GymCoreTable.Arn
+      Export:
+        Name: ${self:service}-${sls:stage}-GymCoreTableArn
+    SaaSBillingTableName:
+      Value: !Ref SaaSBillingTable
+      Export:
+        Name: ${self:service}-${sls:stage}-SaaSBillingTableName
+    SaaSBillingTableArn:
+      Value: !GetAtt SaaSBillingTable.Arn
+      Export:
+        Name: ${self:service}-${sls:stage}-SaaSBillingTableArn

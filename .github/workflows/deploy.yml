@@ -8,7 +8,18 @@ on:
       stage:
         description: "Target stage (dev | staging | prod)"
         required: true
-        default: "prod"
+        default: "dev"
+      service:
+        description: "Service stack to deploy"
+        type: choice
+        required: true
+        default: "all"
+        options:
+          - all
+          - auto
+          - dynamodb
+          - health
+          - identityservice
 
 permissions:
   contents: read
@@ -18,43 +29,162 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
 
-      - name: Run checks
-        run: npm test
+      - name: Install dependencies
+        run: npm install
 
-      - uses: aws-actions/setup-sam@v2
+      - name: Run checks
+        run: |
+          npm run lint
+          npm test
+
+      - name: Detect changed services
+        id: changes
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          TARGET_SERVICE: ${{ github.event.inputs.service || '' }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: node scripts/detect-changes.mjs
+
+      - name: Skip notice
+        if: steps.changes.outputs.any != 'true'
+        run: |
+          echo "No deployable service changes detected — skipping AWS deploy."
+          echo "No deployable service changes detected — skipped AWS deploy." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Setup AWS SAM
+        if: steps.changes.outputs.health == 'true' || steps.changes.outputs.identityservice == 'true'
+        uses: aws-actions/setup-sam@v2
 
       - name: Configure AWS credentials
+        if: steps.changes.outputs.any == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
-      - name: SAM build
+      - name: Resolve CloudFormation deployment parameters
+        if: steps.changes.outputs.any == 'true'
+        run: |
+          STAGE="${{ github.event.inputs.stage || vars.DEPLOY_STAGE || 'dev' }}"
+          echo "DEPLOY_STAGE=${STAGE}" >> "$GITHUB_ENV"
+
+          if [ "${{ steps.changes.outputs.identityservice }}" = "true" ]; then
+            ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+
+            DOMAIN_PREFIX="${{ secrets.COGNITO_DOMAIN_PREFIX || vars.COGNITO_DOMAIN_PREFIX }}"
+            DOMAIN_PREFIX="${DOMAIN_PREFIX:-fitnix-${STAGE}-${ACCOUNT_ID}}"
+
+            GOOGLE_ID="${{ secrets.GOOGLE_CLIENT_ID }}"
+            GOOGLE_ID="${GOOGLE_ID:-REPLACE_WITH_GOOGLE_CLIENT_ID}"
+
+            GOOGLE_SECRET="${{ secrets.GOOGLE_CLIENT_SECRET }}"
+            GOOGLE_SECRET="${GOOGLE_SECRET:-REPLACE_WITH_GOOGLE_CLIENT_SECRET}"
+
+            FRONTEND_ORIGIN="${{ secrets.CORS_ALLOWED_ORIGIN || vars.CORS_ALLOWED_ORIGIN }}"
+            FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://app.example.com}"
+            FRONTEND_ORIGIN="${FRONTEND_ORIGIN%/}"
+
+            CALLBACK_URL="${{ secrets.OAUTH_CALLBACK_URL || vars.OAUTH_CALLBACK_URL }}"
+            CALLBACK_URL="${CALLBACK_URL:-${FRONTEND_ORIGIN}/auth/callback}"
+
+            LOGOUT_URL="${{ secrets.OAUTH_LOGOUT_URL || vars.OAUTH_LOGOUT_URL }}"
+            LOGOUT_URL="${LOGOUT_URL:-${FRONTEND_ORIGIN}}"
+
+            if [ "$STAGE" = "prod" ] || [ "$FRONTEND_ORIGIN" = "http://localhost:5173" ]; then
+              INCLUDE_LOCALHOST="false"
+            else
+              INCLUDE_LOCALHOST="true"
+            fi
+
+            {
+              echo "COGNITO_DOMAIN_PREFIX=${DOMAIN_PREFIX}"
+              echo "GOOGLE_ID=${GOOGLE_ID}"
+              echo "GOOGLE_SECRET=${GOOGLE_SECRET}"
+              echo "FRONTEND_ORIGIN=${FRONTEND_ORIGIN}"
+              echo "CALLBACK_URL=${CALLBACK_URL}"
+              echo "LOGOUT_URL=${LOGOUT_URL}"
+              echo "INCLUDE_LOCALHOST=${INCLUDE_LOCALHOST}"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Deploy DynamoDB CloudFormation stack
+        if: steps.changes.outputs.dynamodb == 'true' || steps.changes.outputs.identityservice == 'true'
+        run: |
+          if [ "${{ steps.changes.outputs.dynamodb }}" = "true" ] || ! aws cloudformation describe-stacks --stack-name "fitnix-infra-dynamodb-${DEPLOY_STAGE}" >/dev/null 2>&1; then
+            aws cloudformation deploy \
+              --template-file services/_infra/dynamodb/template.yaml \
+              --stack-name "fitnix-infra-dynamodb-${DEPLOY_STAGE}" \
+              --parameter-overrides "Stage=${DEPLOY_STAGE}" \
+              --no-fail-on-empty-changeset
+          else
+            echo "DynamoDB stack already exists and has no changes — skipping."
+          fi
+
+      - name: SAM build (Health API)
+        if: steps.changes.outputs.health == 'true'
         run: sam build
 
-      - name: SAM deploy
+      - name: SAM deploy (Health API)
+        if: steps.changes.outputs.health == 'true'
         run: |
-          STAGE="${{ github.event.inputs.stage || 'prod' }}"
           sam deploy \
-            --stack-name "fitnix-backend-${STAGE}" \
+            --stack-name "fitnix-backend-${DEPLOY_STAGE}" \
             --resolve-s3 \
             --capabilities CAPABILITY_IAM \
-            --parameter-overrides "Stage=${STAGE}" \
+            --parameter-overrides "Stage=${DEPLOY_STAGE}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
 
       - name: Smoke test /health
+        if: steps.changes.outputs.health == 'true'
         run: |
-          STAGE="${{ github.event.inputs.stage || 'prod' }}"
           HEALTH_URL=$(aws cloudformation describe-stacks \
-            --stack-name "fitnix-backend-${STAGE}" \
+            --stack-name "fitnix-backend-${DEPLOY_STAGE}" \
             --query "Stacks[0].Outputs[?OutputKey=='HealthEndpoint'].OutputValue" \
             --output text)
           echo "HealthEndpoint=$HEALTH_URL"
           curl -fsS --retry 3 --retry-delay 2 "$HEALTH_URL"
+
+      - name: Stage Auth Service CloudFormation bundle
+        if: steps.changes.outputs.identityservice == 'true'
+        run: node scripts/stage-identity.mjs
+
+      - name: Deploy Auth Service CloudFormation stack
+        if: steps.changes.outputs.identityservice == 'true'
+        run: |
+          sam deploy \
+            --template-file .build/identityservice/template.yaml \
+            --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
+            --parameter-overrides \
+              "Stage=${DEPLOY_STAGE}" \
+              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
+              "CognitoDomainPrefix=${COGNITO_DOMAIN_PREFIX}" \
+              "GoogleClientId=${GOOGLE_ID}" \
+              "GoogleClientSecret=${GOOGLE_SECRET}" \
+              "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "OAuthCallbackUrl=${CALLBACK_URL}" \
+              "OAuthLogoutUrl=${LOGOUT_URL}" \
+              "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
+
+      - name: Print Auth Service outputs
+        if: steps.changes.outputs.identityservice == 'true'
+        run: |
+          echo "### Auth Service Outputs (${DEPLOY_STAGE})" >> "$GITHUB_STEP_SUMMARY"
+          aws cloudformation describe-stacks \
+            --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
+            --query "Stacks[0].Outputs[*].[OutputKey,OutputValue]" \
+            --output table | tee -a "$GITHUB_STEP_SUMMARY"

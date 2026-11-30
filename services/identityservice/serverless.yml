@@ -1,12 +1,326 @@
-# identityservice – serverless configuration
+# identityservice – AWS Serverless Framework configuration
 service: fitnix-identityservice
+
+custom:
+  stage: ${opt:stage, 'dev'}
+  gymCoreTableName: ${env:GYM_CORE_TABLE, 'fitnix-${self:custom.stage}-gym-core'}
+  saasBillingTableName: ${env:SAAS_BILLING_TABLE, 'fitnix-${self:custom.stage}-saas-billing'}
+  cognitoDomainPrefix: ${env:COGNITO_DOMAIN_PREFIX, 'fitnix-${self:custom.stage}-auth'}
+  googleClientId: ${env:GOOGLE_CLIENT_ID, 'REPLACE_WITH_GOOGLE_CLIENT_ID'}
+  googleClientSecret: ${env:GOOGLE_CLIENT_SECRET, 'REPLACE_WITH_GOOGLE_CLIENT_SECRET'}
+  stages:
+    dev:
+      # DEV-LOCALHOST: remove localhost lines below (or deploy --stage prod) when moving to prod completely
+      corsAllowedOrigins:
+        - http://localhost:5173
+        - ${env:CORS_ALLOWED_ORIGIN, 'https://app.example.com'}
+      corsAllowedOriginEnv: "http://localhost:5173,${env:CORS_ALLOWED_ORIGIN, 'https://app.example.com'}"
+      callbackUrls:
+        - http://localhost:5173/auth/callback
+        - ${env:OAUTH_CALLBACK_URL, 'https://app.example.com/auth/callback'}
+      logoutUrls:
+        - http://localhost:5173
+        - ${env:OAUTH_LOGOUT_URL, 'https://app.example.com'}
+      logRetentionInDays: 7
+    staging:
+      corsAllowedOrigins:
+        - http://localhost:5173
+        - ${env:CORS_ALLOWED_ORIGIN, 'https://staging.example.com'}
+      corsAllowedOriginEnv: "http://localhost:5173,${env:CORS_ALLOWED_ORIGIN, 'https://staging.example.com'}"
+      callbackUrls:
+        - http://localhost:5173/auth/callback
+        - ${env:OAUTH_CALLBACK_URL, 'https://staging.example.com/auth/callback'}
+      logoutUrls:
+        - http://localhost:5173
+        - ${env:OAUTH_LOGOUT_URL, 'https://staging.example.com'}
+      logRetentionInDays: 14
+    prod:
+      corsAllowedOrigins:
+        - ${env:CORS_ALLOWED_ORIGIN, 'https://app.example.com'}
+      corsAllowedOriginEnv: ${env:CORS_ALLOWED_ORIGIN, 'https://app.example.com'}
+      callbackUrls:
+        - ${env:OAUTH_CALLBACK_URL, 'https://app.example.com/auth/callback'}
+      logoutUrls:
+        - ${env:OAUTH_LOGOUT_URL, 'https://app.example.com'}
+      logRetentionInDays: 30
+  stageConfig: ${self:custom.stages.${self:custom.stage}, self:custom.stages.dev}
 
 provider:
   name: aws
   runtime: nodejs20.x
-  stage: ${opt:stage, 'dev'}
+  stage: ${self:custom.stage}
+  region: ${opt:region, env:AWS_REGION, 'ap-south-1'}
   architecture: arm64
   memorySize: 128
+  timeout: 10
+  logRetentionInDays: ${self:custom.stageConfig.logRetentionInDays}
+  environment:
+    STAGE: ${self:custom.stage}
+    GYM_CORE_TABLE: ${self:custom.gymCoreTableName}
+    SAAS_BILLING_TABLE: ${self:custom.saasBillingTableName}
+    COGNITO_USER_POOL_ID:
+      Ref: CognitoUserPool
+    COGNITO_CLIENT_ID:
+      Ref: CognitoUserPoolClient
+    CORS_ALLOWED_ORIGIN: ${self:custom.stageConfig.corsAllowedOriginEnv}
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:Query
+            - dynamodb:ConditionCheckItem
+          Resource:
+            - Fn::Join:
+                - ""
+                - - "arn:"
+                  - Ref: AWS::Partition
+                  - ":dynamodb:"
+                  - Ref: AWS::Region
+                  - ":"
+                  - Ref: AWS::AccountId
+                  - ":table/${self:custom.gymCoreTableName}"
+  httpApi:
+    cors:
+      allowedOrigins: ${self:custom.stageConfig.corsAllowedOrigins}
+      allowedHeaders:
+        - Content-Type
+        - Authorization
+        - Idempotency-Key
+      allowedMethods:
+        - GET
+        - POST
+        - OPTIONS
+      allowCredentials: false
+    authorizers:
+      cognitoJwtAuthorizer:
+        type: jwt
+        identitySource: $request.header.Authorization
+        issuerUrl:
+          Fn::Join:
+            - ""
+            - - "https://cognito-idp."
+              - Ref: AWS::Region
+              - ".amazonaws.com/"
+              - Ref: CognitoUserPool
+        audience:
+          - Ref: CognitoUserPoolClient
 
-# Lambda functions are defined here as they are implemented.
-functions: {}
+package:
+  individually: true
+  patterns:
+    - "!README.md"
+    - "!.env*"
+    - "!../../scripts/**"
+
+functions:
+  register:
+    handler: functions/register/index.handler
+    events:
+      - httpApi:
+          path: /auth/register
+          method: post
+
+  verifyEmail:
+    handler: functions/verifyEmail/index.handler
+    events:
+      - httpApi:
+          path: /auth/verify-email
+          method: post
+
+  resendVerificationCode:
+    handler: functions/resendVerificationCode/index.handler
+    events:
+      - httpApi:
+          path: /auth/resend-verification
+          method: post
+
+  login:
+    handler: functions/login/index.handler
+    events:
+      - httpApi:
+          path: /auth/login
+          method: post
+
+  forgotPassword:
+    handler: functions/forgotPassword/index.handler
+    events:
+      - httpApi:
+          path: /auth/forgot-password
+          method: post
+
+  resetPassword:
+    handler: functions/resetPassword/index.handler
+    events:
+      - httpApi:
+          path: /auth/reset-password
+          method: post
+
+  getCurrentUser:
+    handler: functions/getCurrentUser/index.handler
+    events:
+      - httpApi:
+          path: /auth/me
+          method: get
+          authorizer:
+            name: cognitoJwtAuthorizer
+
+  completeOnboarding:
+    handler: functions/completeOnboarding/index.handler
+    events:
+      - httpApi:
+          path: /auth/onboarding/complete
+          method: post
+          authorizer:
+            name: cognitoJwtAuthorizer
+
+  getUserGyms:
+    handler: functions/getUserGyms/index.handler
+    events:
+      - httpApi:
+          path: /auth/gyms
+          method: get
+          authorizer:
+            name: cognitoJwtAuthorizer
+
+  switchGym:
+    handler: functions/switchGym/index.handler
+    events:
+      - httpApi:
+          path: /auth/gyms/switch
+          method: post
+          authorizer:
+            name: cognitoJwtAuthorizer
+
+resources:
+  Resources:
+    CognitoUserPool:
+      Type: AWS::Cognito::UserPool
+      Properties:
+        UserPoolName: fitnix-${self:custom.stage}-user-pool
+        UsernameAttributes:
+          - email
+        UsernameConfiguration:
+          CaseSensitive: false
+        AutoVerifiedAttributes:
+          - email
+        VerificationMessageTemplate:
+          DefaultEmailOption: CONFIRM_WITH_CODE
+          EmailSubject: "Fitnix - Verify your email"
+          EmailMessage: "Your Fitnix verification code is {####}."
+        Policies:
+          PasswordPolicy:
+            MinimumLength: 8
+            RequireLowercase: true
+            RequireUppercase: true
+            RequireNumbers: true
+            RequireSymbols: true
+            TemporaryPasswordValidityDays: 7
+        AccountRecoverySetting:
+          RecoveryMechanisms:
+            - Name: verified_email
+              Priority: 1
+        UserAttributeUpdateSettings:
+          AttributesRequireVerificationBeforeUpdate:
+            - email
+        Schema:
+          - Name: email
+            AttributeDataType: String
+            Required: true
+            Mutable: true
+
+    CognitoUserPoolDomain:
+      Type: AWS::Cognito::UserPoolDomain
+      Properties:
+        Domain: ${self:custom.cognitoDomainPrefix}
+        UserPoolId:
+          Ref: CognitoUserPool
+
+    GoogleIdentityProvider:
+      Type: AWS::Cognito::UserPoolIdentityProvider
+      Properties:
+        UserPoolId:
+          Ref: CognitoUserPool
+        ProviderName: Google
+        ProviderType: Google
+        ProviderDetails:
+          client_id: ${self:custom.googleClientId}
+          client_secret: ${self:custom.googleClientSecret}
+          authorize_scopes: "openid email profile"
+        AttributeMapping:
+          email: email
+          email_verified: email_verified
+          name: name
+          preferred_username: name
+          picture: picture
+          username: sub
+
+    CognitoUserPoolClient:
+      Type: AWS::Cognito::UserPoolClient
+      DependsOn: GoogleIdentityProvider
+      Properties:
+        ClientName: fitnix-${self:custom.stage}-web-client
+        UserPoolId:
+          Ref: CognitoUserPool
+        GenerateSecret: false
+        SupportedIdentityProviders:
+          - COGNITO
+          - Google
+        AllowedOAuthFlowsUserPoolClient: true
+        AllowedOAuthFlows:
+          - code
+        AllowedOAuthScopes:
+          - openid
+          - email
+          - profile
+        CallbackURLs: ${self:custom.stageConfig.callbackUrls}
+        LogoutURLs: ${self:custom.stageConfig.logoutUrls}
+        ExplicitAuthFlows:
+          - ALLOW_USER_PASSWORD_AUTH
+          - ALLOW_REFRESH_TOKEN_AUTH
+          - ALLOW_USER_SRP_AUTH
+        PreventUserExistenceErrors: ENABLED
+        EnableTokenRevocation: true
+        AccessTokenValidity: 60
+        IdTokenValidity: 60
+        RefreshTokenValidity: 30
+        TokenValidityUnits:
+          AccessToken: minutes
+          IdToken: minutes
+          RefreshToken: days
+
+  Outputs:
+    UserPoolId:
+      Value:
+        Ref: CognitoUserPool
+      Export:
+        Name: ${self:service}-${self:custom.stage}-UserPoolId
+    UserPoolClientId:
+      Value:
+        Ref: CognitoUserPoolClient
+      Export:
+        Name: ${self:service}-${self:custom.stage}-UserPoolClientId
+    CognitoDomainPrefix:
+      Value:
+        Ref: CognitoUserPoolDomain
+    CognitoHostedUiBaseUrl:
+      Value:
+        Fn::Join:
+          - ""
+          - - "https://"
+            - Ref: CognitoUserPoolDomain
+            - ".auth."
+            - Ref: AWS::Region
+            - ".amazoncognito.com"
+    HttpApiUrl:
+      Value:
+        Fn::Join:
+          - ""
+          - - "https://"
+            - Ref: HttpApi
+            - ".execute-api."
+            - Ref: AWS::Region
+            - ".amazonaws.com"
