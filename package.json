@@ -7,11 +7,13 @@
   "workspaces": [
     "services/_shared",
     "services/identityservice",
-    "services/memberservice"
+    "services/memberservice",
+    "services/attendanceservice",
+    "services/analyticsservice"
   ],
   "scripts": {
     "lint": "node scripts/lint.mjs",
-    "test": "node --test scripts/*.test.mjs scripts/auth/*.test.mjs scripts/members/*.test.mjs",
+    "test": "node --test scripts/*.test.mjs scripts/auth/*.test.mjs scripts/members/*.test.mjs scripts/attendance/*.test.mjs scripts/analytics/*.test.mjs",
     "deploy:dev": "echo 'TODO: deploy all services to dev'",
     "deploy:prod": "echo 'TODO: deploy all services to prod'"
   },

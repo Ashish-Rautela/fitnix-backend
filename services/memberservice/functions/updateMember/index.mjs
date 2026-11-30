@@ -1,6 +1,6 @@
 import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
-import { MEMBER_WRITE_ROLES, STATUS } from '../../../_shared/constants/roles.mjs';
+import { MEMBER_ADMIN_ROLES, MEMBER_WRITE_ROLES, STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   buildUpdateExpression,
   formatMember,
@@ -14,6 +14,7 @@ import {
   getAuthContext,
   withHandler,
 } from '../../../_shared/middleware/auth.mjs';
+import { normalizePhoneKey } from '../../../_shared/utils/memberAuth.mjs';
 import { AppError, ok } from '../../../_shared/utils/response.mjs';
 import {
   getPathParam,
@@ -37,7 +38,7 @@ export function createHandler({ docClient } = {}) {
     const db = docClient || getDocClient();
     const tableName = getGymCoreTableName();
 
-    await authorizeGymAccess({
+    const membership = await authorizeGymAccess({
       docClient: db,
       tableName,
       userId: auth.userId,
@@ -52,6 +53,21 @@ export function createHandler({ docClient } = {}) {
     }
     if (body.phone !== undefined) {
       updates.phone = validatePhone(body.phone);
+      updates.GSI1PK = `MEMBER_PHONE#${normalizePhoneKey(updates.phone)}`;
+      updates.GSI1SK = `GYM#${gymId}`;
+    }
+    if (body.allowMultipleCheckins !== undefined) {
+      if (typeof body.allowMultipleCheckins !== 'boolean') {
+        throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'allowMultipleCheckins must be a boolean');
+      }
+      if (!MEMBER_ADMIN_ROLES.includes(membership.role)) {
+        throw new AppError(
+          403,
+          ERROR_CODES.FORBIDDEN,
+          'Only gym owners, admins, or managers can update multiple daily check-in permissions'
+        );
+      }
+      updates.allowMultipleCheckins = body.allowMultipleCheckins;
     }
     if (body.email !== undefined) {
       updates.email = body.email === null || body.email === '' ? null : normalizeEmail(body.email);

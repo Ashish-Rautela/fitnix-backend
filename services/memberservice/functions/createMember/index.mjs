@@ -3,6 +3,7 @@ import { GetCommand, PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynam
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import {
   ENTITY_TYPES,
+  MEMBER_ADMIN_ROLES,
   MEMBER_WRITE_ROLES,
   MEMBERSHIP_STATUS,
   STATUS,
@@ -19,6 +20,10 @@ import {
   getAuthContext,
   withHandler,
 } from '../../../_shared/middleware/auth.mjs';
+import {
+  normalizePhoneKey,
+  resolveGymDefaultPassword,
+} from '../../../_shared/utils/memberAuth.mjs';
 import { AppError, created } from '../../../_shared/utils/response.mjs';
 import {
   computeEndDate,
@@ -40,13 +45,26 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const db = docClient || getDocClient();
     const tableName = getGymCoreTableName();
 
-    await authorizeGymAccess({
+    const membership = await authorizeGymAccess({
       docClient: db,
       tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_WRITE_ROLES,
     });
+
+    if (body.allowMultipleCheckins !== undefined) {
+      if (typeof body.allowMultipleCheckins !== 'boolean') {
+        throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'allowMultipleCheckins must be a boolean');
+      }
+      if (!MEMBER_ADMIN_ROLES.includes(membership.role)) {
+        throw new AppError(
+          403,
+          ERROR_CODES.FORBIDDEN,
+          'Only gym owners, admins, or managers can enable multiple daily check-ins'
+        );
+      }
+    }
 
     const fullName = validateNonEmptyString(body.fullName, 'fullName', { min: 2, max: 120 });
     const phone = validatePhone(body.phone);
@@ -83,9 +101,16 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
 
     const now = new Date().toISOString();
     const memberId = generateId();
+    const defaultCreds = await resolveGymDefaultPassword({
+      docClient: db,
+      tableName,
+      gymId,
+    });
 
     let memberItem = {
       ...keys.member(gymId, memberId),
+      GSI1PK: `MEMBER_PHONE#${normalizePhoneKey(phone)}`,
+      GSI1SK: `GYM#${gymId}`,
       entityType: ENTITY_TYPES.MEMBER,
       memberId,
       gymId,
@@ -99,6 +124,9 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       notes,
       status: STATUS.ACTIVE,
       membershipStatus: MEMBERSHIP_STATUS.NONE,
+      allowMultipleCheckins: Boolean(body.allowMultipleCheckins),
+      passwordHash: defaultCreds.passwordHash ?? undefined,
+      mustChangePassword: true,
       createdBy: auth.userId,
       updatedBy: auth.userId,
       createdAt: now,

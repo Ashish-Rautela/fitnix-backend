@@ -2,5 +2,14 @@
   "name": "@fitnix/attendanceservice",
   "version": "0.1.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "lint": "node ../../scripts/lint.mjs",
+    "test": "node --test ../../scripts/attendance/*.test.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.600.0",
+    "@aws-sdk/client-secrets-manager": "^3.600.0",
+    "@aws-sdk/lib-dynamodb": "^3.600.0"
+  }
 }

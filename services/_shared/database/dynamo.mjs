@@ -54,6 +54,13 @@ export const keys = {
     PK: `GYM#${gymId}`,
     SK: `MEMBERSHIP#${memberId}#${assignmentKey}`,
   }),
+  attendanceQr: (gymId) => ({ PK: `GYM#${gymId}`, SK: 'ATTENDANCE_QR' }),
+  attendance: (gymId, date, memberId, suffix = null) => ({
+    PK: `GYM#${gymId}`,
+    SK: suffix
+      ? `ATTENDANCE#${date}#${memberId}#${suffix}`
+      : `ATTENDANCE#${date}#${memberId}`,
+  }),
 };
 
 export function formatUserProfile(item) {
@@ -83,10 +90,10 @@ export function formatUserGym(item) {
   };
 }
 
-export function formatMember(item) {
+export function formatMember(item, now = new Date()) {
   if (!item) return null;
   const endDate = item.membershipEndDate ?? null;
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = now.toISOString().slice(0, 10);
   let membershipStatus = item.membershipStatus || MEMBERSHIP_STATUS.NONE;
   if (membershipStatus === MEMBERSHIP_STATUS.ACTIVE && endDate && endDate < todayIso) {
     membershipStatus = MEMBERSHIP_STATUS.EXPIRED;
@@ -111,8 +118,25 @@ export function formatMember(item) {
     membershipStartDate: item.membershipStartDate ?? null,
     membershipEndDate: endDate,
     membershipStatus,
+    allowMultipleCheckins: Boolean(item.allowMultipleCheckins),
+    mustChangePassword: Boolean(item.mustChangePassword),
     createdAt: item.createdAt ?? null,
     updatedAt: item.updatedAt ?? null,
+  };
+}
+
+export function formatAttendance(item) {
+  if (!item) return null;
+  return {
+    checkInId: item.checkInId,
+    gymId: item.gymId,
+    memberId: item.memberId,
+    memberName: item.memberName ?? null,
+    date: item.date,
+    checkedInAt: item.checkedInAt,
+    method: item.method,
+    markedBy: item.markedBy ?? null,
+    notes: item.notes ?? null,
   };
 }
 

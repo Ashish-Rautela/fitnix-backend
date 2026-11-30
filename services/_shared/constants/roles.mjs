@@ -53,4 +53,11 @@ export const ENTITY_TYPES = Object.freeze({
   MEMBER: 'MEMBER',
   PLAN: 'PLAN',
   MEMBERSHIP: 'MEMBERSHIP',
+  ATTENDANCE: 'ATTENDANCE',
+  ATTENDANCE_QR: 'ATTENDANCE_QR',
+});
+
+export const CHECKIN_METHODS = Object.freeze({
+  QR: 'QR',
+  MANUAL: 'MANUAL',
 });

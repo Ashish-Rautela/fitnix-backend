@@ -1,11 +1,55 @@
-# analyticsservice – serverless configuration
+# analyticsservice – AWS Serverless Framework configuration
 service: fitnix-analyticsservice
+
+custom:
+  stage: ${opt:stage, 'dev'}
+  gymCoreTableName: ${env:GYM_CORE_TABLE, 'fitnix-${self:custom.stage}-gym-core'}
+  corsAllowedOrigin: ${env:CORS_ALLOWED_ORIGIN, 'http://localhost:5173'}
 
 provider:
   name: aws
   runtime: nodejs20.x
-  stage: ${opt:stage, 'dev'}
+  stage: ${self:custom.stage}
+  region: ${opt:region, env:AWS_REGION, 'ap-south-1'}
   architecture: arm64
-  memorySize: 128
+  memorySize: 256
+  timeout: 10
+  environment:
+    STAGE: ${self:custom.stage}
+    GYM_CORE_TABLE: ${self:custom.gymCoreTableName}
+    COGNITO_CLIENT_ID: ${env:COGNITO_CLIENT_ID, ''}
+    CORS_ALLOWED_ORIGIN: ${self:custom.corsAllowedOrigin}
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:Query
+          Resource:
+            - Fn::Join:
+                - ""
+                - - "arn:"
+                  - Ref: AWS::Partition
+                  - ":dynamodb:"
+                  - Ref: AWS::Region
+                  - ":"
+                  - Ref: AWS::AccountId
+                  - ":table/${self:custom.gymCoreTableName}"
+            - Fn::Join:
+                - ""
+                - - "arn:"
+                  - Ref: AWS::Partition
+                  - ":dynamodb:"
+                  - Ref: AWS::Region
+                  - ":"
+                  - Ref: AWS::AccountId
+                  - ":table/${self:custom.gymCoreTableName}/index/*"
 
-functions: {}
+functions:
+  getDashboardAnalytics:
+    handler: functions/getDashboardAnalytics/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/analytics/dashboard
+          method: get

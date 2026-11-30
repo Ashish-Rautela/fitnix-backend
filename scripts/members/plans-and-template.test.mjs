@@ -154,12 +154,12 @@ test('memberservice template.yaml attaches cleanly to IdentityHttpApi and define
   const fnCount = [...membersTpl.matchAll(/Type:\s*AWS::Serverless::Function\b/g)].length;
   const roleCount = [...membersTpl.matchAll(/Role:\s*!GetAtt MembersLambdaRole\.Arn\b/g)].length;
   const routeCount = [...membersTpl.matchAll(/Type:\s*AWS::ApiGatewayV2::Route\b/g)].length;
-  assert.equal(fnCount, 10);
-  assert.equal(roleCount, 10);
-  assert.equal(routeCount, 10);
+  assert.equal(fnCount, 15);
+  assert.equal(roleCount, 15);
+  assert.equal(routeCount, 16);
 
   const handlers = [...membersTpl.matchAll(/Handler:\s*(memberservice\/functions\/[^\s]+)/g)];
-  assert.equal(handlers.length, 10);
+  assert.equal(handlers.length, 15);
   for (const [, handlerRef] of handlers) {
     const fileRel = handlerRef.replace(/^memberservice\//, '').replace(/\.handler$/, '.mjs');
     assert.ok(existsSync(join(MEMBERS_DIR, fileRel)), `Missing handler file: ${fileRel}`);

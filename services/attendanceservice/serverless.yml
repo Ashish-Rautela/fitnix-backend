@@ -1,11 +1,96 @@
-# attendanceservice – serverless configuration
+# attendanceservice – AWS Serverless Framework configuration
 service: fitnix-attendanceservice
+
+custom:
+  stage: ${opt:stage, 'dev'}
+  gymCoreTableName: ${env:GYM_CORE_TABLE, 'fitnix-${self:custom.stage}-gym-core'}
+  corsAllowedOrigin: ${env:CORS_ALLOWED_ORIGIN, 'http://localhost:5173'}
 
 provider:
   name: aws
   runtime: nodejs20.x
-  stage: ${opt:stage, 'dev'}
+  stage: ${self:custom.stage}
+  region: ${opt:region, env:AWS_REGION, 'ap-south-1'}
   architecture: arm64
   memorySize: 128
+  timeout: 10
+  environment:
+    STAGE: ${self:custom.stage}
+    GYM_CORE_TABLE: ${self:custom.gymCoreTableName}
+    COGNITO_CLIENT_ID: ${env:COGNITO_CLIENT_ID, ''}
+    MEMBER_JWT_SECRET_ARN: ${env:MEMBER_JWT_SECRET_ARN, ''}
+    CORS_ALLOWED_ORIGIN: ${self:custom.corsAllowedOrigin}
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:Query
+            - dynamodb:ConditionCheckItem
+          Resource:
+            - Fn::Join:
+                - ""
+                - - "arn:"
+                  - Ref: AWS::Partition
+                  - ":dynamodb:"
+                  - Ref: AWS::Region
+                  - ":"
+                  - Ref: AWS::AccountId
+                  - ":table/${self:custom.gymCoreTableName}"
+            - Fn::Join:
+                - ""
+                - - "arn:"
+                  - Ref: AWS::Partition
+                  - ":dynamodb:"
+                  - Ref: AWS::Region
+                  - ":"
+                  - Ref: AWS::AccountId
+                  - ":table/${self:custom.gymCoreTableName}/index/*"
+        - Effect: Allow
+          Action:
+            - secretsmanager:GetSecretValue
+          Resource: ${env:MEMBER_JWT_SECRET_ARN, 'arn:aws:secretsmanager:*:*:secret:*'}
 
-functions: {}
+functions:
+  setupQrAttendance:
+    handler: functions/setupQrAttendance/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/attendance/qr
+          method: get
+      - httpApi:
+          path: /gyms/{gymId}/attendance/qr
+          method: post
+  scanQrCheckIn:
+    handler: functions/scanQrCheckIn/index.handler
+    events:
+      - httpApi:
+          path: /member/attendance/qr-scan
+          method: post
+  markAttendance:
+    handler: functions/markAttendance/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/attendance/check-in
+          method: post
+  getDailyAttendance:
+    handler: functions/getDailyAttendance/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/attendance
+          method: get
+  getMemberAttendance:
+    handler: functions/getMemberAttendance/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/members/{memberId}/attendance
+          method: get
+  getMyAttendanceProgress:
+    handler: functions/getMyAttendanceProgress/index.handler
+    events:
+      - httpApi:
+          path: /member/me/attendance
+          method: get

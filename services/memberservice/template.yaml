@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Fitnix Members Service (Member Management and Membership Plans attached to shared HTTP API)
+Description: Fitnix Members Service (Member Management, Member Portal Auth, and Membership Plans)
 
 Parameters:
   Stage:
@@ -36,12 +36,21 @@ Globals:
         GYM_CORE_TABLE: !Ref GymCoreTableName
         COGNITO_CLIENT_ID:
           Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+        MEMBER_JWT_SECRET_ARN: !Ref MemberJwtSecret
         CORS_ALLOWED_ORIGIN: !If
           - AllowLocalhost
           - !Sub "http://localhost:5173,${FrontendOrigin}"
           - !Ref FrontendOrigin
 
 Resources:
+  MemberJwtSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Signing secret for Fitnix gym member portal JWT tokens
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
+
   MembersLambdaRole:
     Type: AWS::IAM::Role
     Properties:
@@ -55,7 +64,7 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
-        - PolicyName: GymCoreTableLeastPrivilege
+        - PolicyName: GymCoreAndMemberJwtSecret
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
@@ -66,7 +75,13 @@ Resources:
                   - dynamodb:UpdateItem
                   - dynamodb:Query
                   - dynamodb:ConditionCheckItem
-                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}/index/*
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource: !Ref MemberJwtSecret
 
   MembersCognitoAuthorizer:
     Type: AWS::ApiGatewayV2::Authorizer
@@ -316,6 +331,202 @@ Resources:
           - ApiId:
               Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
 
+  # --- Member Passwords & Member Self-Service Portal ---
+
+  ResetMemberPasswordFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-resetMemberPassword
+      Handler: memberservice/functions/resetMemberPassword/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  ResetMemberPasswordIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ResetMemberPasswordFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  ResetMemberPasswordRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/members/{memberId}/reset-password"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${ResetMemberPasswordIntegration}"
+
+  ResetMemberPasswordPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ResetMemberPasswordFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  ManageDefaultMemberPasswordFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-defaultMemberPassword
+      Handler: memberservice/functions/manageDefaultMemberPassword/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  ManageDefaultMemberPasswordIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ManageDefaultMemberPasswordFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetDefaultMemberPasswordRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/member-settings/default-password"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${ManageDefaultMemberPasswordIntegration}"
+
+  UpdateDefaultMemberPasswordRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "PUT /gyms/{gymId}/member-settings/default-password"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${ManageDefaultMemberPasswordIntegration}"
+
+  ManageDefaultMemberPasswordPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ManageDefaultMemberPasswordFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  MemberLoginFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-memberLogin
+      Handler: memberservice/functions/memberLogin/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  MemberLoginIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${MemberLoginFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  MemberLoginRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /member/auth/login"
+      Target: !Sub "integrations/${MemberLoginIntegration}"
+
+  MemberLoginPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref MemberLoginFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  ChangeMemberPasswordFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-changeMemberPassword
+      Handler: memberservice/functions/changeMemberPassword/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  ChangeMemberPasswordIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ChangeMemberPasswordFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  ChangeMemberPasswordRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /member/auth/change-password"
+      Target: !Sub "integrations/${ChangeMemberPasswordIntegration}"
+
+  ChangeMemberPasswordPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ChangeMemberPasswordFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  GetMemberSelfFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-getMemberSelf
+      Handler: memberservice/functions/getMemberSelf/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  GetMemberSelfIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetMemberSelfFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetMemberSelfRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /member/me"
+      Target: !Sub "integrations/${GetMemberSelfIntegration}"
+
+  GetMemberSelfPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetMemberSelfFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
   # --- Membership Plans CRUD ---
 
   CreatePlanFunction:
@@ -473,3 +684,7 @@ Resources:
 Outputs:
   MembersAuthorizerId:
     Value: !Ref MembersCognitoAuthorizer
+  MemberJwtSecretArn:
+    Value: !Ref MemberJwtSecret
+    Export:
+      Name: !Sub fitnix-memberservice-${Stage}-MemberJwtSecretArn

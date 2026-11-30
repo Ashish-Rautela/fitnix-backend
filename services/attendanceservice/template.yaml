@@ -1,0 +1,334 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fitnix Attendance Service (QR Setup, Check-in, Daily Logs, and Member Heatmap Progress)
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+  GymCoreTableName:
+    Type: String
+    Default: fitnix-dev-gym-core
+  FrontendOrigin:
+    Type: String
+    Default: https://app.example.com
+  IncludeLocalhost:
+    Type: String
+    AllowedValues:
+      - "true"
+      - "false"
+    Default: "true"
+
+Conditions:
+  AllowLocalhost: !Equals [!Ref IncludeLocalhost, "true"]
+
+Globals:
+  Function:
+    CodeUri: src/
+    Runtime: nodejs20.x
+    Architectures:
+      - arm64
+    MemorySize: 128
+    Timeout: 10
+    Environment:
+      Variables:
+        STAGE: !Ref Stage
+        GYM_CORE_TABLE: !Ref GymCoreTableName
+        COGNITO_CLIENT_ID:
+          Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+        MEMBER_JWT_SECRET_ARN:
+          Fn::ImportValue: !Sub "fitnix-memberservice-${Stage}-MemberJwtSecretArn"
+        CORS_ALLOWED_ORIGIN: !If
+          - AllowLocalhost
+          - !Sub "http://localhost:5173,${FrontendOrigin}"
+          - !Ref FrontendOrigin
+
+Resources:
+  AttendanceLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: AttendanceDynamoAndMemberSecret
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}/index/*
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  Fn::ImportValue: !Sub "fitnix-memberservice-${Stage}-MemberJwtSecretArn"
+
+  AttendanceCognitoAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      AuthorizerType: JWT
+      IdentitySource:
+        - "$request.header.Authorization"
+      Name: !Sub fitnix-attendanceservice-${Stage}-jwt
+      JwtConfiguration:
+        Issuer:
+          Fn::Sub:
+            - "https://cognito-idp.${AWS::Region}.amazonaws.com/${PoolId}"
+            - PoolId:
+                Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolId"
+        Audience:
+          - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+
+  SetupQrAttendanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-attendance-${Stage}-setupQr
+      Handler: attendanceservice/functions/setupQrAttendance/index.handler
+      Role: !GetAtt AttendanceLambdaRole.Arn
+
+  SetupQrAttendanceIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${SetupQrAttendanceFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetQrAttendanceRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/attendance/qr"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AttendanceCognitoAuthorizer
+      Target: !Sub "integrations/${SetupQrAttendanceIntegration}"
+
+  PostQrAttendanceRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/attendance/qr"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AttendanceCognitoAuthorizer
+      Target: !Sub "integrations/${SetupQrAttendanceIntegration}"
+
+  SetupQrAttendancePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SetupQrAttendanceFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  ScanQrCheckInFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-attendance-${Stage}-scanQrCheckIn
+      Handler: attendanceservice/functions/scanQrCheckIn/index.handler
+      Role: !GetAtt AttendanceLambdaRole.Arn
+
+  ScanQrCheckInIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ScanQrCheckInFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  ScanQrCheckInRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /member/attendance/qr-scan"
+      Target: !Sub "integrations/${ScanQrCheckInIntegration}"
+
+  ScanQrCheckInPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ScanQrCheckInFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  MarkAttendanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-attendance-${Stage}-markAttendance
+      Handler: attendanceservice/functions/markAttendance/index.handler
+      Role: !GetAtt AttendanceLambdaRole.Arn
+
+  MarkAttendanceIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${MarkAttendanceFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  MarkAttendanceRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/attendance/check-in"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AttendanceCognitoAuthorizer
+      Target: !Sub "integrations/${MarkAttendanceIntegration}"
+
+  MarkAttendancePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref MarkAttendanceFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  GetDailyAttendanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-attendance-${Stage}-getDailyAttendance
+      Handler: attendanceservice/functions/getDailyAttendance/index.handler
+      Role: !GetAtt AttendanceLambdaRole.Arn
+
+  GetDailyAttendanceIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetDailyAttendanceFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetDailyAttendanceRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/attendance"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AttendanceCognitoAuthorizer
+      Target: !Sub "integrations/${GetDailyAttendanceIntegration}"
+
+  GetDailyAttendancePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetDailyAttendanceFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  GetMemberAttendanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-attendance-${Stage}-getMemberAttendance
+      Handler: attendanceservice/functions/getMemberAttendance/index.handler
+      Role: !GetAtt AttendanceLambdaRole.Arn
+
+  GetMemberAttendanceIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetMemberAttendanceFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetMemberAttendanceRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/members/{memberId}/attendance"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AttendanceCognitoAuthorizer
+      Target: !Sub "integrations/${GetMemberAttendanceIntegration}"
+
+  GetMemberAttendancePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetMemberAttendanceFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  GetMyAttendanceProgressFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-attendance-${Stage}-getMyProgress
+      Handler: attendanceservice/functions/getMyAttendanceProgress/index.handler
+      Role: !GetAtt AttendanceLambdaRole.Arn
+
+  GetMyAttendanceProgressIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetMyAttendanceProgressFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetMyAttendanceProgressRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /member/me/attendance"
+      Target: !Sub "integrations/${GetMyAttendanceProgressIntegration}"
+
+  GetMyAttendanceProgressPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetMyAttendanceProgressFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+Outputs:
+  AttendanceAuthorizerId:
+    Value: !Ref AttendanceCognitoAuthorizer

@@ -18,6 +18,7 @@ provider:
     STAGE: ${self:custom.stage}
     GYM_CORE_TABLE: ${self:custom.gymCoreTableName}
     COGNITO_CLIENT_ID: ${env:COGNITO_CLIENT_ID, ''}
+    MEMBER_JWT_SECRET_ARN: ${env:MEMBER_JWT_SECRET_ARN, ''}
     CORS_ALLOWED_ORIGIN: ${self:custom.corsAllowedOrigin}
   iam:
     role:
@@ -39,6 +40,20 @@ provider:
                   - ":"
                   - Ref: AWS::AccountId
                   - ":table/${self:custom.gymCoreTableName}"
+
+            - Fn::Join:
+                - ""
+                - - "arn:"
+                  - Ref: AWS::Partition
+                  - ":dynamodb:"
+                  - Ref: AWS::Region
+                  - ":"
+                  - Ref: AWS::AccountId
+                  - ":table/${self:custom.gymCoreTableName}/index/*"
+        - Effect: Allow
+          Action:
+            - secretsmanager:GetSecretValue
+          Resource: ${env:MEMBER_JWT_SECRET_ARN, 'arn:aws:secretsmanager:*:*:secret:*'}
 
 functions:
   createMember:
@@ -101,3 +116,36 @@ functions:
       - httpApi:
           path: /gyms/{gymId}/plans/{planId}
           method: delete
+  memberLogin:
+    handler: functions/memberLogin/index.handler
+    events:
+      - httpApi:
+          path: /member/auth/login
+          method: post
+  changeMemberPassword:
+    handler: functions/changeMemberPassword/index.handler
+    events:
+      - httpApi:
+          path: /member/auth/change-password
+          method: post
+  getMemberSelf:
+    handler: functions/getMemberSelf/index.handler
+    events:
+      - httpApi:
+          path: /member/me
+          method: get
+  resetMemberPassword:
+    handler: functions/resetMemberPassword/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/members/{memberId}/reset-password
+          method: post
+  manageDefaultMemberPassword:
+    handler: functions/manageDefaultMemberPassword/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/member-settings/default-password
+          method: get
+      - httpApi:
+          path: /gyms/{gymId}/member-settings/default-password
+          method: put

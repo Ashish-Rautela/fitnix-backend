@@ -1,7 +1,12 @@
 const SENSITIVE_KEYS = new Set([
   'password',
+  'passwordhash',
+  'defaultpassword',
   'newpassword',
   'oldpassword',
+  'currentpassword',
+  'qrsecret',
+  'member_jwt_secret',
   'accesstoken',
   'idtoken',
   'refreshtoken',
