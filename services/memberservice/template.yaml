@@ -1,0 +1,475 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fitnix Members Service (Member Management and Membership Plans attached to shared HTTP API)
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+  GymCoreTableName:
+    Type: String
+    Default: fitnix-dev-gym-core
+  FrontendOrigin:
+    Type: String
+    Default: https://app.example.com
+  IncludeLocalhost:
+    Type: String
+    AllowedValues:
+      - "true"
+      - "false"
+    Default: "true"
+
+Conditions:
+  AllowLocalhost: !Equals [!Ref IncludeLocalhost, "true"]
+
+Globals:
+  Function:
+    CodeUri: src/
+    Runtime: nodejs20.x
+    Architectures:
+      - arm64
+    MemorySize: 128
+    Timeout: 10
+    Environment:
+      Variables:
+        STAGE: !Ref Stage
+        GYM_CORE_TABLE: !Ref GymCoreTableName
+        COGNITO_CLIENT_ID:
+          Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+        CORS_ALLOWED_ORIGIN: !If
+          - AllowLocalhost
+          - !Sub "http://localhost:5173,${FrontendOrigin}"
+          - !Ref FrontendOrigin
+
+Resources:
+  MembersLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: GymCoreTableLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
+
+  MembersCognitoAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      AuthorizerType: JWT
+      IdentitySource:
+        - "$request.header.Authorization"
+      Name: !Sub fitnix-memberservice-${Stage}-jwt
+      JwtConfiguration:
+        Issuer:
+          Fn::Sub:
+            - "https://cognito-idp.${AWS::Region}.amazonaws.com/${PoolId}"
+            - PoolId:
+                Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolId"
+        Audience:
+          - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+
+  # --- Member CRUD + Plan Assignment ---
+
+  CreateMemberFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-createMember
+      Handler: memberservice/functions/createMember/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  CreateMemberIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CreateMemberFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  CreateMemberRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/members"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${CreateMemberIntegration}"
+
+  CreateMemberPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CreateMemberFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  ListMembersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-listMembers
+      Handler: memberservice/functions/listMembers/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  ListMembersIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ListMembersFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  ListMembersRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/members"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${ListMembersIntegration}"
+
+  ListMembersPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ListMembersFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  GetMemberFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-getMember
+      Handler: memberservice/functions/getMember/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  GetMemberIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetMemberFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetMemberRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/members/{memberId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${GetMemberIntegration}"
+
+  GetMemberPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetMemberFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  UpdateMemberFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-updateMember
+      Handler: memberservice/functions/updateMember/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  UpdateMemberIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${UpdateMemberFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  UpdateMemberRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "PATCH /gyms/{gymId}/members/{memberId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${UpdateMemberIntegration}"
+
+  UpdateMemberPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref UpdateMemberFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  DeleteMemberFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-deleteMember
+      Handler: memberservice/functions/deleteMember/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  DeleteMemberIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${DeleteMemberFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  DeleteMemberRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "DELETE /gyms/{gymId}/members/{memberId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${DeleteMemberIntegration}"
+
+  DeleteMemberPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DeleteMemberFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  AssignMembershipPlanFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-assignMembershipPlan
+      Handler: memberservice/functions/assignMembershipPlan/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  AssignMembershipPlanIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${AssignMembershipPlanFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  AssignMembershipPlanRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/members/{memberId}/plan"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${AssignMembershipPlanIntegration}"
+
+  AssignMembershipPlanPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AssignMembershipPlanFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  # --- Membership Plans CRUD ---
+
+  CreatePlanFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-createPlan
+      Handler: memberservice/functions/createPlan/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  CreatePlanIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CreatePlanFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  CreatePlanRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/plans"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${CreatePlanIntegration}"
+
+  CreatePlanPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CreatePlanFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  ListPlansFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-listPlans
+      Handler: memberservice/functions/listPlans/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  ListPlansIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ListPlansFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  ListPlansRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/plans"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${ListPlansIntegration}"
+
+  ListPlansPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ListPlansFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  UpdatePlanFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-updatePlan
+      Handler: memberservice/functions/updatePlan/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  UpdatePlanIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${UpdatePlanFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  UpdatePlanRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "PATCH /gyms/{gymId}/plans/{planId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${UpdatePlanIntegration}"
+
+  UpdatePlanPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref UpdatePlanFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  DeletePlanFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-deletePlan
+      Handler: memberservice/functions/deletePlan/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  DeletePlanIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${DeletePlanFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  DeletePlanRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "DELETE /gyms/{gymId}/plans/{planId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${DeletePlanIntegration}"
+
+  DeletePlanPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DeletePlanFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+Outputs:
+  MembersAuthorizerId:
+    Value: !Ref MembersCognitoAuthorizer

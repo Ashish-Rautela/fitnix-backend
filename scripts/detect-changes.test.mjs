@@ -5,57 +5,69 @@ import {
   resolveServicesForRun,
 } from './detect-changes.mjs';
 
-test('detectChangedServices deploys only identityservice when identityservice or _shared files change', () => {
+test('detectChangedServices targets only the changed microservice', () => {
   assert.deepEqual(
     detectChangedServices(['services/identityservice/functions/login/index.mjs']),
-    { dynamodb: false, identityservice: true }
+    { dynamodb: false, identityservice: true, memberservice: false }
+  );
+  assert.deepEqual(
+    detectChangedServices(['services/memberservice/functions/createMember/index.mjs']),
+    { dynamodb: false, identityservice: false, memberservice: true }
   );
   assert.deepEqual(
     detectChangedServices(['services/_shared/health.mjs']),
-    { dynamodb: false, identityservice: true }
+    { dynamodb: false, identityservice: true, memberservice: false }
   );
   assert.deepEqual(
-    detectChangedServices(['services/_shared/utils/response.mjs']),
-    { dynamodb: false, identityservice: true }
+    detectChangedServices(['services/_infra/dynamodb/template.yaml']),
+    { dynamodb: true, identityservice: false, memberservice: false }
   );
 });
 
-test('detectChangedServices deploys only dynamodb when DynamoDB template changes', () => {
-  assert.deepEqual(detectChangedServices(['services/_infra/dynamodb/template.yaml']), {
+test('detectChangedServices deploys identityservice and memberservice when shared utilities change', () => {
+  assert.deepEqual(
+    detectChangedServices(['services/_shared/utils/response.mjs']),
+    { dynamodb: false, identityservice: true, memberservice: true }
+  );
+});
+
+test('detectChangedServices skips all deploys for docs or unbuilt services', () => {
+  const res = detectChangedServices([
+    'README.md',
+    'services/memberservice/README.md',
+    'services/staffservice/README.md',
+  ]);
+  assert.deepEqual(res, { dynamodb: false, identityservice: false, memberservice: false });
+});
+
+test('detectChangedServices deploys all stacks when deploy.yml or stage-service.mjs changes', () => {
+  assert.deepEqual(detectChangedServices(['.github/workflows/deploy.yml']), {
     dynamodb: true,
-    identityservice: false,
+    identityservice: true,
+    memberservice: true,
+  });
+  assert.deepEqual(detectChangedServices(['scripts/stage-service.mjs']), {
+    dynamodb: true,
+    identityservice: true,
+    memberservice: true,
   });
 });
 
-test('detectChangedServices skips all deploys for docs or unrelated services', () => {
-  const res = detectChangedServices([
-    'README.md',
-    'services/identityservice/README.md',
-    'services/memberservice/README.md',
-  ]);
-  assert.deepEqual(res, { dynamodb: false, identityservice: false });
-});
-
-test('detectChangedServices deploys all stacks when deploy.yml changes', () => {
-  const res = detectChangedServices(['.github/workflows/deploy.yml']);
-  assert.deepEqual(res, { dynamodb: true, identityservice: true });
-});
-
-test('resolveServicesForRun handles workflow_dispatch service targets and unreachable base SHA', () => {
+test('resolveServicesForRun handles workflow_dispatch targets and unreachable base SHA', () => {
   assert.deepEqual(
-    resolveServicesForRun({ eventName: 'workflow_dispatch', targetService: 'identityservice' }),
-    { dynamodb: false, identityservice: true }
+    resolveServicesForRun({ eventName: 'workflow_dispatch', targetService: 'memberservice' }),
+    { dynamodb: false, identityservice: false, memberservice: true }
   );
   assert.deepEqual(
     resolveServicesForRun({ eventName: 'workflow_dispatch', targetService: 'all' }),
-    { dynamodb: true, identityservice: true }
+    { dynamodb: true, identityservice: true, memberservice: true }
   );
   assert.deepEqual(
     resolveServicesForRun({
       eventName: 'push',
       beforeSha: '0000000000000000000000000000000000000000',
     }),
-    { dynamodb: true, identityservice: true }
+    { dynamodb: true, identityservice: true, memberservice: true }
   );
   assert.deepEqual(
     resolveServicesForRun({
@@ -65,6 +77,6 @@ test('resolveServicesForRun handles workflow_dispatch service targets and unreac
         throw new Error('missing commit');
       },
     }),
-    { dynamodb: true, identityservice: true }
+    { dynamodb: true, identityservice: true, memberservice: true }
   );
 });

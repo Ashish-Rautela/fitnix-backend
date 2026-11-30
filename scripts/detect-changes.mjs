@@ -6,11 +6,13 @@ import { fileURLToPath } from 'node:url';
 const ALL_TRUE = Object.freeze({
   dynamodb: true,
   identityservice: true,
+  memberservice: true,
 });
 
 const ALL_FALSE = Object.freeze({
   dynamodb: false,
   identityservice: false,
+  memberservice: false,
 });
 
 export function detectChangedServices(changedFiles) {
@@ -20,7 +22,7 @@ export function detectChangedServices(changedFiles) {
     const file = String(rawFile || '').replace(/\\/g, '/').trim();
     if (!file || file.endsWith('.md')) continue;
 
-    if (file === '.github/workflows/deploy.yml') {
+    if (file === '.github/workflows/deploy.yml' || file === 'scripts/stage-service.mjs') {
       return { ...ALL_TRUE };
     }
 
@@ -31,9 +33,22 @@ export function detectChangedServices(changedFiles) {
     if (
       file.startsWith('services/identityservice/') ||
       file === 'scripts/stage-identity.mjs' ||
-      (file.startsWith('services/_shared/') && file !== 'services/_shared/package.json')
+      file === 'services/_shared/health.mjs'
     ) {
       result.identityservice = true;
+    }
+
+    if (file.startsWith('services/memberservice/')) {
+      result.memberservice = true;
+    }
+
+    if (
+      file.startsWith('services/_shared/') &&
+      file !== 'services/_shared/health.mjs' &&
+      file !== 'services/_shared/package.json'
+    ) {
+      result.identityservice = true;
+      result.memberservice = true;
     }
   }
 
@@ -64,7 +79,6 @@ export function resolveServicesForRun({
   try {
     files = getDiffFiles(beforeSha, currentSha);
   } catch {
-    // Fallback to deploying all stacks if base commit is unreachable (e.g. force-push)
     return { ...ALL_TRUE };
   }
 

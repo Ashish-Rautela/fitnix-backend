@@ -161,3 +161,87 @@ export function validateLocation(location) {
 
   return normalized;
 }
+
+export function getPathParam(event, name) {
+  const raw = event?.pathParameters?.[name];
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${name} path parameter is required`);
+  }
+  return raw.trim();
+}
+
+export function validatePhone(phone, fieldName = 'phone') {
+  const cleaned = validateNonEmptyString(phone, fieldName, { min: 7, max: 20 });
+  if (!/^[+\d][\d\s\-()]{6,19}$/.test(cleaned)) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} must be a valid phone number`);
+  }
+  return cleaned;
+}
+
+export function validatePositiveNumber(value, fieldName, { min = 0, max = 1000000, integer = false } = {}) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} must be a valid number`);
+  }
+  if (integer && !Number.isInteger(value)) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} must be an integer`);
+  }
+  if (value < min || value > max) {
+    throw new AppError(
+      400,
+      ERROR_CODES.INVALID_INPUT,
+      `${fieldName} must be between ${min} and ${max}`
+    );
+  }
+  return value;
+}
+
+export function validateIsoDate(value, fieldName = 'date') {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} must be formatted as YYYY-MM-DD`);
+  }
+  const normalized = value.trim();
+  const parsed = new Date(`${normalized}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== normalized) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} is not a valid calendar date`);
+  }
+  return normalized;
+}
+
+export function computeEndDate(startDateIso, durationDays) {
+  const start = new Date(`${startDateIso}T00:00:00.000Z`);
+  start.setUTCDate(start.getUTCDate() + durationDays);
+  return start.toISOString().slice(0, 10);
+}
+
+export function validateStringArray(value, fieldName, { maxItems = 25, maxLength = 120 } = {}) {
+  if (!Array.isArray(value)) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} must be an array of strings`);
+  }
+  if (value.length > maxItems) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} cannot exceed ${maxItems} items`);
+  }
+  return value.map((item, idx) =>
+    validateNonEmptyString(item, `${fieldName}[${idx}]`, { min: 1, max: maxLength })
+  );
+}
+
+const VALID_GENDERS = new Set(['MALE', 'FEMALE', 'OTHER']);
+
+export function validateGender(value) {
+  if (typeof value !== 'string') {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'gender must be a string');
+  }
+  const normalized = value.trim().toUpperCase();
+  if (!VALID_GENDERS.has(normalized)) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'gender must be MALE, FEMALE, or OTHER');
+  }
+  return normalized;
+}
+
+export function validateCurrency(value) {
+  const code = validateNonEmptyString(value, 'currency', { min: 3, max: 3 }).toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'currency must be a 3-letter ISO code');
+  }
+  return code;
+}

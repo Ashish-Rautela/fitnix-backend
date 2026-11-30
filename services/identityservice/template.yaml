@@ -102,6 +102,9 @@ Resources:
         AllowMethods:
           - GET
           - POST
+          - PUT
+          - PATCH
+          - DELETE
           - OPTIONS
         AllowCredentials: false
       Auth:
@@ -387,5 +390,9 @@ Outputs:
     Value: !Sub https://${CognitoUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
   AuthApiUrl:
     Value: !Sub https://${IdentityHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  HttpApiId:
+    Value: !Ref IdentityHttpApi
+    Export:
+      Name: !Sub fitnix-identityservice-${Stage}-HttpApiId
   HealthEndpoint:
     Value: !Sub https://${IdentityHttpApi}.execute-api.${AWS::Region}.amazonaws.com/health

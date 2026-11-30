@@ -268,7 +268,10 @@ export function createHandler({ docClient, cognitoClient, generateId = randomUUI
         })
       );
     } catch (err) {
-      throw mapDynamoError(err);
+      throw mapDynamoError(err, {
+        firstConditionCode: ERROR_CODES.DUPLICATE_ONBOARDING,
+        firstConditionMessage: 'Onboarding has already been completed for this account',
+      });
     }
 
     logger.info('Onboarding completed', {

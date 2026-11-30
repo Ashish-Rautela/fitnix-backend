@@ -1,6 +1,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../constants/errors.mjs';
+import { MEMBERSHIP_STATUS, STATUS } from '../constants/roles.mjs';
 import { AppError } from '../utils/response.mjs';
 
 let cachedDocClient;
@@ -47,6 +48,12 @@ export const keys = {
   gymUser: (gymId, userId) => ({ PK: `GYM#${gymId}`, SK: `USER#${userId}` }),
   gymProfile: (gymId) => ({ PK: `GYM#${gymId}`, SK: 'PROFILE' }),
   gymSettings: (gymId) => ({ PK: `GYM#${gymId}`, SK: 'SETTINGS' }),
+  member: (gymId, memberId) => ({ PK: `GYM#${gymId}`, SK: `MEMBER#${memberId}` }),
+  plan: (gymId, planId) => ({ PK: `GYM#${gymId}`, SK: `PLAN#${planId}` }),
+  membership: (gymId, memberId, assignmentKey) => ({
+    PK: `GYM#${gymId}`,
+    SK: `MEMBERSHIP#${memberId}#${assignmentKey}`,
+  }),
 };
 
 export function formatUserProfile(item) {
@@ -76,7 +83,106 @@ export function formatUserGym(item) {
   };
 }
 
-export function mapDynamoError(err) {
+export function formatMember(item) {
+  if (!item) return null;
+  const endDate = item.membershipEndDate ?? null;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  let membershipStatus = item.membershipStatus || MEMBERSHIP_STATUS.NONE;
+  if (membershipStatus === MEMBERSHIP_STATUS.ACTIVE && endDate && endDate < todayIso) {
+    membershipStatus = MEMBERSHIP_STATUS.EXPIRED;
+  }
+
+  return {
+    memberId: item.memberId,
+    gymId: item.gymId,
+    fullName: item.fullName,
+    phone: item.phone,
+    email: item.email ?? null,
+    gender: item.gender ?? null,
+    dateOfBirth: item.dateOfBirth ?? null,
+    address: item.address ?? null,
+    emergencyContact: item.emergencyContact ?? null,
+    notes: item.notes ?? null,
+    status: item.status || STATUS.ACTIVE,
+    currentPlanId: item.currentPlanId ?? null,
+    currentPlanName: item.currentPlanName ?? null,
+    planPrice: item.planPrice ?? null,
+    currency: item.currency ?? null,
+    membershipStartDate: item.membershipStartDate ?? null,
+    membershipEndDate: endDate,
+    membershipStatus,
+    createdAt: item.createdAt ?? null,
+    updatedAt: item.updatedAt ?? null,
+  };
+}
+
+export function formatPlan(item) {
+  if (!item) return null;
+  return {
+    planId: item.planId,
+    gymId: item.gymId,
+    name: item.name,
+    description: item.description ?? null,
+    durationDays: item.durationDays,
+    price: item.price,
+    currency: item.currency || 'USD',
+    features: Array.isArray(item.features) ? item.features : [],
+    status: item.status || STATUS.ACTIVE,
+    createdAt: item.createdAt ?? null,
+    updatedAt: item.updatedAt ?? null,
+  };
+}
+
+export function encodeCursor(lastEvaluatedKey) {
+  if (!lastEvaluatedKey) return null;
+  return Buffer.from(JSON.stringify(lastEvaluatedKey), 'utf8').toString('base64url');
+}
+
+export function decodeCursor(token, expectedPk = null) {
+  if (!token) return undefined;
+  try {
+    const parsed = JSON.parse(Buffer.from(String(token), 'base64url').toString('utf8'));
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.PK !== 'string' ||
+      typeof parsed.SK !== 'string' ||
+      (expectedPk && parsed.PK !== expectedPk)
+    ) {
+      throw new Error('Invalid cursor shape');
+    }
+    return { PK: parsed.PK, SK: parsed.SK };
+  } catch {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'Invalid pagination cursor');
+  }
+}
+
+export function buildUpdateExpression(updates) {
+  const entries = Object.entries(updates).filter(([, v]) => v !== undefined);
+  if (entries.length === 0) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'No valid fields provided for update');
+  }
+
+  const names = {};
+  const values = {};
+  const setClauses = [];
+
+  entries.forEach(([field, value], idx) => {
+    const nameKey = `#f${idx}`;
+    const valKey = `:v${idx}`;
+    names[nameKey] = field;
+    values[valKey] = value;
+    setClauses.push(`${nameKey} = ${valKey}`);
+  });
+
+  return {
+    UpdateExpression: `SET ${setClauses.join(', ')}`,
+    ExpressionAttributeNames: names,
+    ExpressionAttributeValues: values,
+  };
+}
+
+export function mapDynamoError(err, { firstConditionCode, firstConditionMessage } = {}) {
   if (err instanceof AppError) {
     return err;
   }
@@ -85,11 +191,11 @@ export function mapDynamoError(err) {
 
   if (name === 'TransactionCanceledException') {
     const reasons = err?.CancellationReasons || [];
-    if (reasons[0]?.Code === 'ConditionalCheckFailed') {
+    if (firstConditionCode && reasons[0]?.Code === 'ConditionalCheckFailed') {
       return new AppError(
         409,
-        ERROR_CODES.DUPLICATE_ONBOARDING,
-        'Onboarding has already been completed for this account'
+        firstConditionCode,
+        firstConditionMessage || 'Request conflicted with existing records'
       );
     }
     if (reasons.some((r) => r?.Code === 'ConditionalCheckFailed')) {

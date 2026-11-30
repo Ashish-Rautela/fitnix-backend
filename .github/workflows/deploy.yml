@@ -19,6 +19,7 @@ on:
           - auto
           - dynamodb
           - identityservice
+          - memberservice
 
 permissions:
   contents: read
@@ -59,7 +60,7 @@ jobs:
           echo "No deployable service changes detected — skipped AWS deploy." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup AWS SAM
-        if: steps.changes.outputs.identityservice == 'true'
+        if: steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.memberservice == 'true'
         uses: aws-actions/setup-sam@v2
 
       - name: Configure AWS credentials
@@ -76,6 +77,23 @@ jobs:
           STAGE="${{ github.event.inputs.stage || vars.DEPLOY_STAGE || 'dev' }}"
           echo "DEPLOY_STAGE=${STAGE}" >> "$GITHUB_ENV"
 
+          if [ "${{ steps.changes.outputs.identityservice }}" = "true" ] || [ "${{ steps.changes.outputs.memberservice }}" = "true" ]; then
+            FRONTEND_ORIGIN="${{ secrets.CORS_ALLOWED_ORIGIN || vars.CORS_ALLOWED_ORIGIN }}"
+            FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://app.example.com}"
+            FRONTEND_ORIGIN="${FRONTEND_ORIGIN%/}"
+
+            if [ "$STAGE" = "prod" ] || [ "$FRONTEND_ORIGIN" = "http://localhost:5173" ]; then
+              INCLUDE_LOCALHOST="false"
+            else
+              INCLUDE_LOCALHOST="true"
+            fi
+
+            {
+              echo "FRONTEND_ORIGIN=${FRONTEND_ORIGIN}"
+              echo "INCLUDE_LOCALHOST=${INCLUDE_LOCALHOST}"
+            } >> "$GITHUB_ENV"
+          fi
+
           if [ "${{ steps.changes.outputs.identityservice }}" = "true" ]; then
             ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 
@@ -88,35 +106,23 @@ jobs:
             GOOGLE_SECRET="${{ secrets.GOOGLE_CLIENT_SECRET }}"
             GOOGLE_SECRET="${GOOGLE_SECRET:-REPLACE_WITH_GOOGLE_CLIENT_SECRET}"
 
-            FRONTEND_ORIGIN="${{ secrets.CORS_ALLOWED_ORIGIN || vars.CORS_ALLOWED_ORIGIN }}"
-            FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://app.example.com}"
-            FRONTEND_ORIGIN="${FRONTEND_ORIGIN%/}"
-
             CALLBACK_URL="${{ secrets.OAUTH_CALLBACK_URL || vars.OAUTH_CALLBACK_URL }}"
             CALLBACK_URL="${CALLBACK_URL:-${FRONTEND_ORIGIN}/auth/callback}"
 
             LOGOUT_URL="${{ secrets.OAUTH_LOGOUT_URL || vars.OAUTH_LOGOUT_URL }}"
             LOGOUT_URL="${LOGOUT_URL:-${FRONTEND_ORIGIN}}"
 
-            if [ "$STAGE" = "prod" ] || [ "$FRONTEND_ORIGIN" = "http://localhost:5173" ]; then
-              INCLUDE_LOCALHOST="false"
-            else
-              INCLUDE_LOCALHOST="true"
-            fi
-
             {
               echo "COGNITO_DOMAIN_PREFIX=${DOMAIN_PREFIX}"
               echo "GOOGLE_ID=${GOOGLE_ID}"
               echo "GOOGLE_SECRET=${GOOGLE_SECRET}"
-              echo "FRONTEND_ORIGIN=${FRONTEND_ORIGIN}"
               echo "CALLBACK_URL=${CALLBACK_URL}"
               echo "LOGOUT_URL=${LOGOUT_URL}"
-              echo "INCLUDE_LOCALHOST=${INCLUDE_LOCALHOST}"
             } >> "$GITHUB_ENV"
           fi
 
       - name: Deploy DynamoDB CloudFormation stack
-        if: steps.changes.outputs.dynamodb == 'true' || steps.changes.outputs.identityservice == 'true'
+        if: steps.changes.outputs.dynamodb == 'true' || steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.memberservice == 'true'
         run: |
           if [ "${{ steps.changes.outputs.dynamodb }}" = "true" ] || ! aws cloudformation describe-stacks --stack-name "fitnix-infra-dynamodb-${DEPLOY_STAGE}" >/dev/null 2>&1; then
             aws cloudformation deploy \
@@ -131,7 +137,7 @@ jobs:
       - name: Stage and validate Auth Service CloudFormation bundle
         if: steps.changes.outputs.identityservice == 'true'
         run: |
-          node scripts/stage-identity.mjs
+          node scripts/stage-service.mjs identityservice
           sam validate --template-file .build/identityservice/template.yaml
 
       - name: Deploy Auth Service CloudFormation stack
@@ -156,7 +162,7 @@ jobs:
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
 
-      - name: Smoke test /health and print deployment outputs
+      - name: Smoke test /health and print Auth Service outputs
         if: steps.changes.outputs.identityservice == 'true'
         run: |
           HEALTH_URL=$(aws cloudformation describe-stacks \
@@ -171,3 +177,25 @@ jobs:
             --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
             --query "Stacks[0].Outputs[*].[OutputKey,OutputValue]" \
             --output table | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage and validate Members Service CloudFormation bundle
+        if: steps.changes.outputs.memberservice == 'true'
+        run: |
+          node scripts/stage-service.mjs memberservice
+          sam validate --template-file .build/memberservice/template.yaml
+
+      - name: Deploy Members Service CloudFormation stack
+        if: steps.changes.outputs.memberservice == 'true'
+        run: |
+          sam deploy \
+            --template-file .build/memberservice/template.yaml \
+            --stack-name "fitnix-memberservice-${DEPLOY_STAGE}" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
+            --parameter-overrides \
+              "Stage=${DEPLOY_STAGE}" \
+              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
