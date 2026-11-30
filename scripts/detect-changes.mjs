@@ -55,6 +55,57 @@ export function detectChangedServices(changedFiles) {
   return result;
 }
 
+export async function resolveLastDeployedSha({
+  apiUrl = process.env.GITHUB_API_URL || 'https://api.github.com',
+  repository = process.env.GITHUB_REPOSITORY || '',
+  token = process.env.GITHUB_TOKEN || '',
+  branch = process.env.GITHUB_REF_NAME || 'main',
+  currentSha = process.env.CURRENT_SHA || '',
+  workflowFile = 'deploy.yml',
+  deployJobName = 'Deploy',
+  fetchImpl = fetch,
+} = {}) {
+  if (!repository || !token) return null;
+
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'User-Agent': 'fitnix-backend-ci',
+  };
+
+  try {
+    const base = apiUrl.replace(/\/+$/, '');
+    const runsUrl =
+      `${base}/repos/${repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs` +
+      `?branch=${encodeURIComponent(branch)}&event=push&status=completed&per_page=20`;
+
+    const runsRes = await fetchImpl(runsUrl, { headers });
+    if (!runsRes.ok) return null;
+    const runsJson = await runsRes.json();
+
+    for (const run of runsJson?.workflow_runs || []) {
+      if (!run?.head_sha || run.head_sha === currentSha || run.conclusion !== 'success') {
+        continue;
+      }
+      const jobsUrl = run.jobs_url || `${base}/repos/${repository}/actions/runs/${run.id}/jobs?per_page=20`;
+      const jobsRes = await fetchImpl(jobsUrl, { headers });
+      if (!jobsRes.ok) return null;
+      const jobsJson = await jobsRes.json();
+
+      const deployed = (jobsJson?.jobs || []).some(
+        (job) => job.name === deployJobName && job.conclusion === 'success'
+      );
+      if (deployed) {
+        return run.head_sha;
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
 export function resolveServicesForRun({
   eventName = process.env.GITHUB_EVENT_NAME || 'push',
   targetService = process.env.TARGET_SERVICE || '',
@@ -97,7 +148,14 @@ const isMain =
   process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMain) {
-  const services = resolveServicesForRun();
+  const eventName = process.env.GITHUB_EVENT_NAME || 'push';
+  let beforeSha = process.env.BEFORE_SHA || '';
+
+  if (eventName === 'push' && process.env.GITHUB_TOKEN && process.env.GITHUB_REPOSITORY) {
+    beforeSha = (await resolveLastDeployedSha()) || '';
+  }
+
+  const services = resolveServicesForRun({ eventName, beforeSha });
   const any = Object.values(services).some(Boolean);
   const output = { ...services, any };
 
@@ -108,5 +166,8 @@ if (isMain) {
     appendFileSync(process.env.GITHUB_OUTPUT, `${lines}\n`);
   }
 
-  console.log('Detected deploy targets:', JSON.stringify(output));
+  console.log(
+    'Detected deploy targets:',
+    JSON.stringify({ ...output, baseSha: beforeSha || 'none' })
+  );
 }

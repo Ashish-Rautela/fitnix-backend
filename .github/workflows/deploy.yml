@@ -22,11 +22,18 @@ on:
           - memberservice
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  deploy:
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
+    outputs:
+      any: ${{ steps.changes.outputs.any }}
+      dynamodb: ${{ steps.changes.outputs.dynamodb }}
+      identityservice: ${{ steps.changes.outputs.identityservice }}
+      memberservice: ${{ steps.changes.outputs.memberservice }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,6 +58,10 @@ jobs:
           TARGET_SERVICE: ${{ github.event.inputs.service || '' }}
           BEFORE_SHA: ${{ github.event.before || '' }}
           CURRENT_SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_API_URL: ${{ github.api_url }}
         run: node scripts/detect-changes.mjs
 
       - name: Skip notice
@@ -59,12 +70,23 @@ jobs:
           echo "No deployable service changes detected — skipping AWS deploy."
           echo "No deployable service changes detected — skipped AWS deploy." >> "$GITHUB_STEP_SUMMARY"
 
+  deploy:
+    name: Deploy
+    needs: checks
+    if: needs.checks.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
       - name: Setup AWS SAM
-        if: steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.memberservice == 'true'
+        if: needs.checks.outputs.identityservice == 'true' || needs.checks.outputs.memberservice == 'true'
         uses: aws-actions/setup-sam@v2
 
       - name: Configure AWS credentials
-        if: steps.changes.outputs.any == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -72,12 +94,11 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Resolve CloudFormation deployment parameters
-        if: steps.changes.outputs.any == 'true'
         run: |
           STAGE="${{ github.event.inputs.stage || vars.DEPLOY_STAGE || 'dev' }}"
           echo "DEPLOY_STAGE=${STAGE}" >> "$GITHUB_ENV"
 
-          if [ "${{ steps.changes.outputs.identityservice }}" = "true" ] || [ "${{ steps.changes.outputs.memberservice }}" = "true" ]; then
+          if [ "${{ needs.checks.outputs.identityservice }}" = "true" ] || [ "${{ needs.checks.outputs.memberservice }}" = "true" ]; then
             FRONTEND_ORIGIN="${{ secrets.CORS_ALLOWED_ORIGIN || vars.CORS_ALLOWED_ORIGIN }}"
             FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://app.example.com}"
             FRONTEND_ORIGIN="${FRONTEND_ORIGIN%/}"
@@ -94,7 +115,7 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
-          if [ "${{ steps.changes.outputs.identityservice }}" = "true" ]; then
+          if [ "${{ needs.checks.outputs.identityservice }}" = "true" ]; then
             ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 
             DOMAIN_PREFIX="${{ secrets.COGNITO_DOMAIN_PREFIX || vars.COGNITO_DOMAIN_PREFIX }}"
@@ -122,9 +143,9 @@ jobs:
           fi
 
       - name: Deploy DynamoDB CloudFormation stack
-        if: steps.changes.outputs.dynamodb == 'true' || steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.memberservice == 'true'
+        if: needs.checks.outputs.dynamodb == 'true' || needs.checks.outputs.identityservice == 'true' || needs.checks.outputs.memberservice == 'true'
         run: |
-          if [ "${{ steps.changes.outputs.dynamodb }}" = "true" ] || ! aws cloudformation describe-stacks --stack-name "fitnix-infra-dynamodb-${DEPLOY_STAGE}" >/dev/null 2>&1; then
+          if [ "${{ needs.checks.outputs.dynamodb }}" = "true" ] || ! aws cloudformation describe-stacks --stack-name "fitnix-infra-dynamodb-${DEPLOY_STAGE}" >/dev/null 2>&1; then
             aws cloudformation deploy \
               --template-file services/_infra/dynamodb/template.yaml \
               --stack-name "fitnix-infra-dynamodb-${DEPLOY_STAGE}" \
@@ -135,13 +156,13 @@ jobs:
           fi
 
       - name: Stage and validate Auth Service CloudFormation bundle
-        if: steps.changes.outputs.identityservice == 'true'
+        if: needs.checks.outputs.identityservice == 'true'
         run: |
           node scripts/stage-service.mjs identityservice
           sam validate --template-file .build/identityservice/template.yaml
 
       - name: Deploy Auth Service CloudFormation stack
-        if: steps.changes.outputs.identityservice == 'true'
+        if: needs.checks.outputs.identityservice == 'true'
         run: |
           sam deploy \
             --template-file .build/identityservice/template.yaml \
@@ -163,7 +184,7 @@ jobs:
             --no-fail-on-empty-changeset
 
       - name: Smoke test /health and print Auth Service outputs
-        if: steps.changes.outputs.identityservice == 'true'
+        if: needs.checks.outputs.identityservice == 'true'
         run: |
           HEALTH_URL=$(aws cloudformation describe-stacks \
             --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
@@ -179,13 +200,13 @@ jobs:
             --output table | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Stage and validate Members Service CloudFormation bundle
-        if: steps.changes.outputs.memberservice == 'true'
+        if: needs.checks.outputs.memberservice == 'true'
         run: |
           node scripts/stage-service.mjs memberservice
           sam validate --template-file .build/memberservice/template.yaml
 
       - name: Deploy Members Service CloudFormation stack
-        if: steps.changes.outputs.memberservice == 'true'
+        if: needs.checks.outputs.memberservice == 'true'
         run: |
           sam deploy \
             --template-file .build/memberservice/template.yaml \
