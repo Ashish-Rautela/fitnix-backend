@@ -108,21 +108,26 @@ test('createMember validates auth, gym access, creates member without plan or wi
   assert.ok(sent.some((c) => c.constructor.name === 'PutCommand'));
 
   // With plan -> TransactWriteCommand
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const expectedEnd = new Date(`${todayIso}T00:00:00.000Z`);
+  expectedEnd.setUTCDate(expectedEnd.getUTCDate() + 30);
+  const expectedEndIso = expectedEnd.toISOString().slice(0, 10);
+
   const withPlanRes = await handler(
     makeEvent({
       body: {
         fullName: 'Priya Nair',
         phone: '9876543211',
         planId: 'plan-monthly',
-        startDate: '2026-01-01',
+        startDate: todayIso,
       },
     })
   );
   assert.equal(withPlanRes.statusCode, 201);
   const planBody = parseBody(withPlanRes);
   assert.equal(planBody.data.member.membershipStatus, MEMBERSHIP_STATUS.ACTIVE);
-  assert.equal(planBody.data.member.membershipStartDate, '2026-01-01');
-  assert.equal(planBody.data.member.membershipEndDate, '2026-01-31');
+  assert.equal(planBody.data.member.membershipStartDate, todayIso);
+  assert.equal(planBody.data.member.membershipEndDate, expectedEndIso);
   const tx = sent.find((c) => c.constructor.name === 'TransactWriteCommand');
   assert.ok(tx);
   assert.equal(tx.input.TransactItems.length, 3);
@@ -296,15 +301,19 @@ test('assignMembershipPlan validates inactive plans, archived members, and execu
   assert.equal(inactiveRes.statusCode, 400);
   assert.equal(parseBody(inactiveRes).code, 'PLAN_INACTIVE');
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const expectedAnnualEnd = new Date(`${todayIso}T00:00:00.000Z`);
+  expectedAnnualEnd.setUTCDate(expectedAnnualEnd.getUTCDate() + 365);
+
   const okRes = await handler(
     makeEvent({
       memberId: 'mem-1',
-      body: { planId: 'annual', startDate: '2026-03-01', notes: 'Paid at desk' },
+      body: { planId: 'annual', startDate: todayIso, notes: 'Paid at desk' },
     })
   );
   assert.equal(okRes.statusCode, 200);
   const body = parseBody(okRes);
-  assert.equal(body.data.assignment.endDate, '2027-03-01');
+  assert.equal(body.data.assignment.endDate, expectedAnnualEnd.toISOString().slice(0, 10));
   assert.equal(body.data.member.currentPlanId, 'annual');
   assert.equal(body.data.member.membershipStatus, MEMBERSHIP_STATUS.ACTIVE);
 
