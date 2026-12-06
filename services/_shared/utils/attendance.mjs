@@ -1,6 +1,14 @@
+import { timingSafeEqual } from 'node:crypto';
 import { ERROR_CODES } from '../constants/errors.mjs';
 import { formatAttendance } from '../database/dynamo.mjs';
 import { AppError } from './response.mjs';
+
+export function safeCodeMatch(input, expected) {
+  if (typeof input !== 'string' || typeof expected !== 'string') return false;
+  const a = Buffer.from(input);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 const MAX_HEATMAP_DAYS = 731;
 

@@ -1,15 +1,18 @@
 # gymservice
 
-Gym profiles and configurations.
-
-## Structure
-
-```
+## Layout
+Strictly function-oriented layout matching all Fitnix microservices:
+```text
 gymservice/
-├── functions/
 ├── package.json
 ├── serverless.yml
-└── README.md
+├── template.yaml
+├── README.md
+└── functions/
+    ├── createGym/index.mjs           # POST /gyms (create additional branch)
+    ├── getGym/index.mjs              # GET /gyms/{gymId}
+    ├── updateGym/index.mjs           # PATCH /gyms/{gymId}
+    └── updateGymSettings/index.mjs   # PATCH /gyms/{gymId}/settings
 ```
 
-Each subdirectory under `functions/` contains one Lambda function with its own `index.mjs` entry point and optional supporting files. Shared utilities live in `../_shared/`.
+All endpoints require a Cognito JWT (`Authorization: Bearer <accessToken>`).

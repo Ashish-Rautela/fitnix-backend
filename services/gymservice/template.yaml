@@ -1,0 +1,245 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fitnix Gym Service (Multi-Branch Creation, Profile Management, and Settings)
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+  GymCoreTableName:
+    Type: String
+    Default: fitnix-dev-gym-core
+  FrontendOrigin:
+    Type: String
+    Default: https://app.example.com
+  IncludeLocalhost:
+    Type: String
+    AllowedValues:
+      - "true"
+      - "false"
+    Default: "true"
+
+Conditions:
+  AllowLocalhost: !Equals [!Ref IncludeLocalhost, "true"]
+
+Globals:
+  Function:
+    CodeUri: src/
+    Runtime: nodejs20.x
+    Architectures:
+      - arm64
+    MemorySize: 128
+    Timeout: 10
+    Environment:
+      Variables:
+        STAGE: !Ref Stage
+        GYM_CORE_TABLE: !Ref GymCoreTableName
+        COGNITO_CLIENT_ID:
+          Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+        CORS_ALLOWED_ORIGIN: !If
+          - AllowLocalhost
+          - !Sub "http://localhost:5173,${FrontendOrigin}"
+          - !Ref FrontendOrigin
+
+Resources:
+  GymLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: GymDynamoAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}/index/*
+
+  GymCognitoAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      AuthorizerType: JWT
+      IdentitySource:
+        - "$request.header.Authorization"
+      Name: !Sub fitnix-gymservice-${Stage}-jwt
+      JwtConfiguration:
+        Issuer:
+          Fn::Sub:
+            - "https://cognito-idp.${AWS::Region}.amazonaws.com/${PoolId}"
+            - PoolId:
+                Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolId"
+        Audience:
+          - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+
+  CreateGymFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-gym-${Stage}-createGym
+      Handler: gymservice/functions/createGym/index.handler
+      Role: !GetAtt GymLambdaRole.Arn
+
+  CreateGymIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CreateGymFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  CreateGymRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref GymCognitoAuthorizer
+      Target: !Sub "integrations/${CreateGymIntegration}"
+
+  CreateGymPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CreateGymFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  GetGymFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-gym-${Stage}-getGym
+      Handler: gymservice/functions/getGym/index.handler
+      Role: !GetAtt GymLambdaRole.Arn
+
+  GetGymIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetGymFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetGymRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref GymCognitoAuthorizer
+      Target: !Sub "integrations/${GetGymIntegration}"
+
+  GetGymPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetGymFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  UpdateGymFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-gym-${Stage}-updateGym
+      Handler: gymservice/functions/updateGym/index.handler
+      Role: !GetAtt GymLambdaRole.Arn
+
+  UpdateGymIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${UpdateGymFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  UpdateGymRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "PATCH /gyms/{gymId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref GymCognitoAuthorizer
+      Target: !Sub "integrations/${UpdateGymIntegration}"
+
+  UpdateGymPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref UpdateGymFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  UpdateGymSettingsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-gym-${Stage}-updateGymSettings
+      Handler: gymservice/functions/updateGymSettings/index.handler
+      Role: !GetAtt GymLambdaRole.Arn
+
+  UpdateGymSettingsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${UpdateGymSettingsFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  UpdateGymSettingsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "PATCH /gyms/{gymId}/settings"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref GymCognitoAuthorizer
+      Target: !Sub "integrations/${UpdateGymSettingsIntegration}"
+
+  UpdateGymSettingsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref UpdateGymSettingsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+Outputs:
+  GymAuthorizerId:
+    Value: !Ref GymCognitoAuthorizer

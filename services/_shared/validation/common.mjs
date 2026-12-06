@@ -245,3 +245,42 @@ export function validateCurrency(value) {
   }
   return code;
 }
+
+export function validateOptionalString(value, fieldName, { min = 1, max = 250 } = {}) {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  return validateNonEmptyString(value, fieldName, { min, max });
+}
+
+export function validateOperatingHours(value) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value === 'string') {
+    return validateNonEmptyString(value, 'operatingHours', { min: 2, max: 250 });
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new AppError(
+      400,
+      ERROR_CODES.INVALID_INPUT,
+      'operatingHours must be a string or day schedule object'
+    );
+  }
+  const entries = Object.entries(value);
+  if (entries.length === 0 || entries.length > 14) {
+    throw new AppError(
+      400,
+      ERROR_CODES.INVALID_INPUT,
+      'operatingHours object must contain between 1 and 14 entries'
+    );
+  }
+  const normalized = {};
+  for (const [day, hours] of entries) {
+    const cleanDay = validateNonEmptyString(day, 'operatingHours key', { min: 2, max: 20 });
+    normalized[cleanDay] = validateNonEmptyString(hours, `operatingHours.${cleanDay}`, {
+      min: 1,
+      max: 80,
+    });
+  }
+  return normalized;
+}

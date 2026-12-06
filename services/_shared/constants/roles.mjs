@@ -55,9 +55,36 @@ export const ENTITY_TYPES = Object.freeze({
   MEMBERSHIP: 'MEMBERSHIP',
   ATTENDANCE: 'ATTENDANCE',
   ATTENDANCE_QR: 'ATTENDANCE_QR',
+  STAFF: 'STAFF',
+  STAFF_INVITE: 'STAFF_INVITE',
+  STAFF_ATTENDANCE: 'STAFF_ATTENDANCE',
+  LEAD: 'LEAD',
 });
 
 export const CHECKIN_METHODS = Object.freeze({
   QR: 'QR',
   MANUAL: 'MANUAL',
+});
+
+export const CHECKIN_MODES = Object.freeze({
+  QR_ONLY: 'QR_ONLY',
+  MANUAL_ONLY: 'MANUAL_ONLY',
+  QR_AND_MANUAL: 'QR_AND_MANUAL',
+});
+
+export const LEAD_STATUS = Object.freeze({
+  NEW: 'NEW',
+  CONTACTED: 'CONTACTED',
+  TRIAL: 'TRIAL',
+  CONVERTED: 'CONVERTED',
+  LOST: 'LOST',
+});
+
+export const LEAD_SOURCES = Object.freeze({
+  WALK_IN: 'WALK_IN',
+  INSTAGRAM: 'INSTAGRAM',
+  GOOGLE: 'GOOGLE',
+  REFERRAL: 'REFERRAL',
+  WEBSITE: 'WEBSITE',
+  OTHER: 'OTHER',
 });

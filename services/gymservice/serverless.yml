@@ -1,11 +1,42 @@
-# gymservice – serverless configuration
 service: fitnix-gymservice
+frameworkVersion: '3'
 
 provider:
   name: aws
   runtime: nodejs20.x
+  region: ${opt:region, env:AWS_REGION, 'ap-south-1'}
   stage: ${opt:stage, 'dev'}
   architecture: arm64
   memorySize: 128
+  timeout: 10
+  environment:
+    STAGE: ${self:provider.stage}
+    GYM_CORE_TABLE: ${env:GYM_CORE_TABLE, 'fitnix-${self:provider.stage}-gym-core'}
+    COGNITO_CLIENT_ID: ${env:COGNITO_CLIENT_ID, ''}
+    CORS_ALLOWED_ORIGIN: ${env:CORS_ALLOWED_ORIGIN, 'http://localhost:5173'}
 
-functions: {}
+functions:
+  createGym:
+    handler: functions/createGym/index.handler
+    events:
+      - httpApi:
+          path: /gyms
+          method: post
+  getGym:
+    handler: functions/getGym/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}
+          method: get
+  updateGym:
+    handler: functions/updateGym/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}
+          method: patch
+  updateGymSettings:
+    handler: functions/updateGymSettings/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/settings
+          method: patch

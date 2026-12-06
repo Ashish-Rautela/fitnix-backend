@@ -61,6 +61,13 @@ export const keys = {
       ? `ATTENDANCE#${date}#${memberId}#${suffix}`
       : `ATTENDANCE#${date}#${memberId}`,
   }),
+  staff: (gymId, staffId) => ({ PK: `GYM#${gymId}`, SK: `STAFF#${staffId}` }),
+  staffInvite: (gymId, email) => ({ PK: `GYM#${gymId}`, SK: `STAFF_INVITE#${email}` }),
+  staffAttendance: (gymId, date, staffId) => ({
+    PK: `GYM#${gymId}`,
+    SK: `STAFF_ATTENDANCE#${date}#${staffId}`,
+  }),
+  lead: (gymId, leadId) => ({ PK: `GYM#${gymId}`, SK: `LEAD#${leadId}` }),
 };
 
 export function formatUserProfile(item) {
@@ -134,9 +141,116 @@ export function formatAttendance(item) {
     memberName: item.memberName ?? null,
     date: item.date,
     checkedInAt: item.checkedInAt,
+    checkedOutAt: item.checkedOutAt ?? null,
     method: item.method,
     markedBy: item.markedBy ?? null,
     notes: item.notes ?? null,
+  };
+}
+
+export function formatMembershipRecord(item) {
+  if (!item) return null;
+  return {
+    assignmentId: item.assignmentId,
+    gymId: item.gymId,
+    memberId: item.memberId,
+    planId: item.planId,
+    planName: item.planName,
+    durationDays: item.durationDays,
+    price: item.price,
+    currency: item.currency || 'USD',
+    startDate: item.startDate,
+    endDate: item.endDate,
+    notes: item.notes ?? null,
+    assignedBy: item.assignedBy ?? null,
+    createdAt: item.createdAt ?? null,
+  };
+}
+
+export function formatGymProfile(item) {
+  if (!item) return null;
+  return {
+    gymId: item.gymId,
+    gymName: item.gymName,
+    ownerId: item.ownerId,
+    location: item.location || null,
+    phone: item.phone ?? null,
+    description: item.description ?? null,
+    operatingHours: item.operatingHours ?? null,
+    status: item.status || STATUS.ACTIVE,
+    createdAt: item.createdAt ?? null,
+    updatedAt: item.updatedAt ?? null,
+  };
+}
+
+export function formatGymSettings(item) {
+  if (!item) return null;
+  return {
+    gymId: item.gymId,
+    timezone: item.timezone || 'UTC',
+    currency: item.currency || 'USD',
+    checkinMode: item.checkinMode || 'QR_AND_MANUAL',
+    autoRenewReminderDays: item.autoRenewReminderDays ?? 7,
+    usingCustomDefaultMemberPassword: Boolean(item.defaultMemberPasswordHash),
+    updatedAt: item.updatedAt ?? null,
+  };
+}
+
+export function formatStaff(item) {
+  if (!item) return null;
+  return {
+    staffId: item.staffId,
+    gymId: item.gymId,
+    fullName: item.fullName,
+    phone: item.phone,
+    email: item.email ?? null,
+    role: item.role,
+    specialization: item.specialization ?? null,
+    salary: item.salary ?? null,
+    joiningDate: item.joiningDate ?? null,
+    linkedUserId: item.linkedUserId ?? null,
+    inviteStatus: item.inviteStatus ?? (item.linkedUserId ? 'LINKED' : 'DIRECTORY_ONLY'),
+    status: item.status || STATUS.ACTIVE,
+    createdAt: item.createdAt ?? null,
+    updatedAt: item.updatedAt ?? null,
+  };
+}
+
+export function formatStaffAttendance(item) {
+  if (!item) return null;
+  return {
+    checkInId: item.checkInId,
+    gymId: item.gymId,
+    staffId: item.staffId,
+    staffName: item.staffName ?? null,
+    role: item.role ?? null,
+    date: item.date,
+    checkedInAt: item.checkedInAt,
+    checkedOutAt: item.checkedOutAt ?? null,
+    notes: item.notes ?? null,
+    markedBy: item.markedBy ?? null,
+  };
+}
+
+export function formatLead(item) {
+  if (!item) return null;
+  return {
+    leadId: item.leadId,
+    gymId: item.gymId,
+    fullName: item.fullName,
+    phone: item.phone,
+    email: item.email ?? null,
+    source: item.source || 'OTHER',
+    status: item.status || 'NEW',
+    interestedPlanId: item.interestedPlanId ?? null,
+    assignedStaffId: item.assignedStaffId ?? null,
+    referredByMemberId: item.referredByMemberId ?? null,
+    followUpDate: item.followUpDate ?? null,
+    notes: item.notes ?? null,
+    convertedMemberId: item.convertedMemberId ?? null,
+    convertedAt: item.convertedAt ?? null,
+    createdAt: item.createdAt ?? null,
+    updatedAt: item.updatedAt ?? null,
   };
 }
 
