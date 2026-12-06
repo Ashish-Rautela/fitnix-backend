@@ -328,6 +328,14 @@ jobs:
             --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
             --query "Stacks[0].Outputs[?OutputKey=='AuthApiUrl'].OutputValue" \
             --output text)
+          USER_POOL_ID=$(aws cloudformation describe-stacks \
+            --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
+            --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" \
+            --output text)
+          USER_POOL_CLIENT_ID=$(aws cloudformation describe-stacks \
+            --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
+            --query "Stacks[0].Outputs[?OutputKey=='UserPoolClientId'].OutputValue" \
+            --output text)
           echo "HttpApiId=${HTTP_API_ID}"
           echo "AuthApiUrl=${AUTH_API_URL}"
 
@@ -353,6 +361,13 @@ jobs:
               --stage-name '$default' >/dev/null
           fi
 
+          echo "=== Reconciling Cross-Stack HTTP API Routes on ${HTTP_API_ID} ==="
+          HTTP_API_ID="$HTTP_API_ID" \
+          DEPLOY_STAGE="$DEPLOY_STAGE" \
+          USER_POOL_ID="$USER_POOL_ID" \
+          USER_POOL_CLIENT_ID="$USER_POOL_CLIENT_ID" \
+          node scripts/sync-http-api-routes.mjs
+
           echo "=== Registered Routes on ${HTTP_API_ID} ==="
           aws apigatewayv2 get-routes \
             --api-id "$HTTP_API_ID" \
@@ -360,7 +375,20 @@ jobs:
             --output table | tee -a "$GITHUB_STEP_SUMMARY"
 
           echo "=== Endpoint Status Checks ==="
-          for path in "/health" "/gyms/test/members" "/gyms/test/attendance" "/staff/invites" "/gyms/test/leads" "/gyms/test/analytics/dashboard"; do
+          health_code=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_API_URL}/health")
+          echo "GET ${AUTH_API_URL}/health -> HTTP ${health_code}"
+          if [ "$health_code" != "200" ]; then
+            echo "::error::Expected HTTP 200 from /health, got ${health_code}"
+            exit 1
+          fi
+
+          failed=0
+          for path in "/gyms/test" "/gyms/test/members" "/gyms/test/attendance" "/staff/invites" "/gyms/test/leads" "/gyms/test/analytics/dashboard" "/member/me"; do
             code=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_API_URL}${path}")
             echo "GET ${AUTH_API_URL}${path} -> HTTP ${code}"
+            if [ "$code" = "404" ] || [ "$code" = "000" ]; then
+              echo "::error::Route ${path} returned HTTP ${code} after sync"
+              failed=1
+            fi
           done
+          exit $failed

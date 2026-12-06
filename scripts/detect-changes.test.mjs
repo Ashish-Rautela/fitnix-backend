@@ -87,9 +87,10 @@ test('detectChangedServices skips all deploys for docs or unbuilt services', () 
   assert.deepEqual(res, BASE_FALSE);
 });
 
-test('detectChangedServices deploys all stacks when deploy.yml or stage-service.mjs changes', () => {
+test('detectChangedServices deploys all stacks when deploy.yml or deploy scripts change', () => {
   assert.deepEqual(detectChangedServices(['.github/workflows/deploy.yml']), BASE_ALL_TRUE);
   assert.deepEqual(detectChangedServices(['scripts/stage-service.mjs']), BASE_ALL_TRUE);
+  assert.deepEqual(detectChangedServices(['scripts/sync-http-api-routes.mjs']), BASE_ALL_TRUE);
 });
 
 test('resolveServicesForRun handles workflow_dispatch targets and unreachable base SHA', () => {

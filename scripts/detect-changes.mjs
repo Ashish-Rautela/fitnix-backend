@@ -33,7 +33,8 @@ export function detectChangedServices(changedFiles) {
     if (
       file === '.github/workflows/deploy.yml' ||
       file === 'scripts/stage-service.mjs' ||
-      file === 'scripts/resolve-deploy-params.mjs'
+      file === 'scripts/resolve-deploy-params.mjs' ||
+      file === 'scripts/sync-http-api-routes.mjs'
     ) {
       return { ...ALL_TRUE };
     }
