@@ -21,6 +21,7 @@ import {
   getPathParam,
   parseJsonBody,
   validateCurrency,
+  validateDefaultMemberPassword,
   validateNonEmptyString,
   validatePositiveNumber,
 } from '../../../_shared/validation/common.mjs';
@@ -93,13 +94,14 @@ export function createHandler({ docClient } = {}) {
     if (body.defaultMemberPassword !== undefined) {
       if (body.defaultMemberPassword === null || body.defaultMemberPassword === '') {
         updates.defaultMemberPasswordHash = null;
+        updates.defaultMemberPasswordUpdatedAt = null;
       } else {
-        const cleanPass = validateNonEmptyString(
+        const cleanPass = validateDefaultMemberPassword(
           body.defaultMemberPassword,
-          'defaultMemberPassword',
-          { min: 4, max: 128 }
+          'defaultMemberPassword'
         );
-        updates.defaultMemberPasswordHash = await hashPassword(cleanPass);
+        updates.defaultMemberPasswordHash = hashPassword(cleanPass);
+        updates.defaultMemberPasswordUpdatedAt = new Date().toISOString();
       }
     }
 

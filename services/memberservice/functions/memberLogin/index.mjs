@@ -11,9 +11,8 @@ import {
 import { withHandler } from '../../../_shared/middleware/auth.mjs';
 import {
   normalizePhoneKey,
-  resolveGymDefaultPassword,
   signMemberToken,
-  verifyPassword,
+  verifyMemberPassword,
 } from '../../../_shared/utils/memberAuth.mjs';
 import { AppError, ok } from '../../../_shared/utils/response.mjs';
 import {
@@ -61,20 +60,12 @@ export function createHandler({ docClient, secretsClient } = {}) {
 
     const matchedMembers = [];
     for (const member of candidates) {
-      let valid = false;
-      if (member.passwordHash) {
-        valid = verifyPassword(body.password, member.passwordHash);
-      } else {
-        // Fallback for members created prior to passwordHash backfill
-        const defaultCreds = await resolveGymDefaultPassword({
-          docClient: db,
-          tableName,
-          gymId: member.gymId,
-        });
-        if (defaultCreds.passwordHash) {
-          valid = verifyPassword(body.password, defaultCreds.passwordHash);
-        }
-      }
+      const valid = await verifyMemberPassword({
+        docClient: db,
+        tableName,
+        member,
+        password: body.password,
+      });
 
       if (valid) {
         matchedMembers.push(member);

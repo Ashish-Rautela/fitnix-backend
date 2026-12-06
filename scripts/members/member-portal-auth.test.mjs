@@ -244,3 +244,120 @@ test('owner can customize default member password, reset to gym name, and reset 
   assert.equal(revertRes.statusCode, 200);
   assert.equal(parseBody(revertRes).data.usingCustomDefault, false);
 });
+
+test('existing pending member immediately accepts newly updated gym default password and all +91/non-+91 phone formats', async () => {
+  let settingsItem;
+  const membersByPhoneKey = new Map();
+  let seq = 0;
+
+  const db = {
+    send: async (cmd) => {
+      const name = cmd.constructor.name;
+      if (name === 'GetCommand') {
+        const { PK, SK } = cmd.input.Key;
+        if (PK === 'USER#owner-1' && SK === 'GYM#gym-1') {
+          return { Item: { gymId: 'gym-1', role: ROLES.OWNER, status: STATUS.ACTIVE } };
+        }
+        if (PK === 'GYM#gym-1' && SK === 'SETTINGS') return { Item: settingsItem };
+        if (PK === 'GYM#gym-1' && SK === 'PROFILE') {
+          return { Item: { gymId: 'gym-1', gymName: 'Vyayam Club' } };
+        }
+        if (PK === 'GYM#gym-1' && SK?.startsWith('MEMBER#')) {
+          const item = [...membersByPhoneKey.values()].flat().find((m) => m.SK === SK);
+          return { Item: item };
+        }
+        return { Item: undefined };
+      }
+      if (name === 'PutCommand') {
+        const item = cmd.input.Item;
+        const list = membersByPhoneKey.get(item.GSI1PK) || [];
+        list.push(item);
+        membersByPhoneKey.set(item.GSI1PK, list);
+        return {};
+      }
+      if (name === 'QueryCommand') {
+        const pk = cmd.input.ExpressionAttributeValues[':pk'];
+        return { Items: membersByPhoneKey.get(pk) || [] };
+      }
+      if (name === 'UpdateCommand') {
+        const { SK, PK } = cmd.input.Key;
+        if (PK === 'GYM#gym-1' && SK === 'SETTINGS') {
+          if (cmd.input.UpdateExpression.startsWith('REMOVE')) {
+            settingsItem = undefined;
+          } else {
+            settingsItem = {
+              defaultMemberPasswordHash: cmd.input.ExpressionAttributeValues[':hash'],
+              defaultMemberPasswordUpdatedAt: cmd.input.ExpressionAttributeValues[':now'],
+            };
+          }
+        } else if (PK === 'GYM#gym-1' && SK?.startsWith('MEMBER#')) {
+          const item = [...membersByPhoneKey.values()].flat().find((m) => m.SK === SK);
+          if (item) {
+            item.passwordHash = cmd.input.ExpressionAttributeValues[':hash'];
+            item.mustChangePassword = false;
+          }
+        }
+      }
+      return {};
+    },
+  };
+
+  // 1. Member created when default was gym name ("Vyayam Club")
+  const createRes = await createMemberHandler({ docClient: db, generateId: () => `mem-${++seq}` })(
+    ownerEvent({
+      body: { fullName: 'Rohan', phone: '+91 63987-27814' },
+    })
+  );
+  assert.equal(createRes.statusCode, 201);
+
+  // 2. Owner sets custom default password "123456" WITHOUT resetting individual member rows
+  const defaultPwdHandler = createDefaultPassword({ docClient: db });
+  const setRes = await defaultPwdHandler(
+    ownerEvent({ method: 'PUT', body: { defaultPassword: '123456' } })
+  );
+  assert.equal(setRes.statusCode, 200);
+
+  // 3. Member logs in using "123456" across all +91 / non-+91 formats
+  const loginHandler = createMemberLogin({ docClient: db });
+  const phoneVariants = [
+    '6398727814',
+    '06398727814',
+    '916398727814',
+    '91 63987 27814',
+    '0091 6398727814',
+    '+916398727814',
+    '+91 63987 27814',
+    '(+91) 63987-27814',
+    '+91.63987.27814',
+    '+91 - 63987 - 27814',
+    '\u202A+91 6398727814\u202C',
+  ];
+
+  let token;
+  for (const variant of phoneVariants) {
+    const res = await loginHandler({
+      body: JSON.stringify({ phone: variant, password: '123456' }),
+    });
+    assert.equal(res.statusCode, 200, `Expected phone format "${variant}" to succeed`);
+    token = parseBody(res).data.token;
+  }
+
+  // 4. Member changes to personal password using currentPassword="123456"
+  const changeRes = await createChangePassword({ docClient: db })({
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ currentPassword: '123456', newPassword: 'MyPersonalPass#1' }),
+  });
+  assert.equal(changeRes.statusCode, 200);
+
+  // 5. Once member set a personal password, changing gym default again cannot unlock their account
+  await defaultPwdHandler(ownerEvent({ method: 'PUT', body: { defaultPassword: '999999' } }));
+  const hijackedLogin = await loginHandler({
+    body: JSON.stringify({ phone: '6398727814', password: '999999' }),
+  });
+  assert.equal(hijackedLogin.statusCode, 401);
+
+  const personalLogin = await loginHandler({
+    body: JSON.stringify({ phone: '6398727814', password: 'MyPersonalPass#1' }),
+  });
+  assert.equal(personalLogin.statusCode, 200);
+});

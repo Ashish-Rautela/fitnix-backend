@@ -16,7 +16,7 @@ import { ok } from '../../../_shared/utils/response.mjs';
 import {
   getPathParam,
   parseJsonBody,
-  validateNonEmptyString,
+  validateDefaultMemberPassword,
 } from '../../../_shared/validation/common.mjs';
 
 export function createHandler({ docClient } = {}) {
@@ -84,10 +84,10 @@ export function createHandler({ docClient } = {}) {
       );
     }
 
-    const defaultPassword = validateNonEmptyString(body.defaultPassword, 'defaultPassword', {
-      min: 2,
-      max: 100,
-    });
+    const defaultPassword = validateDefaultMemberPassword(
+      body.defaultPassword,
+      'defaultPassword'
+    );
     const passwordHash = hashPassword(defaultPassword);
 
     try {

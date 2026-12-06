@@ -220,3 +220,29 @@ export async function resolveGymDefaultPassword({ docClient, tableName, gymId })
     updatedAt: null,
   };
 }
+
+/**
+ * Verifies a member's password against either their personal password (once changed)
+ * or the gym's current active default password when mustChangePassword is true.
+ */
+export async function verifyMemberPassword({ docClient, tableName, member, password }) {
+  if (!member || typeof password !== 'string' || password.length === 0) {
+    return false;
+  }
+
+  if (member.mustChangePassword === false) {
+    return verifyPassword(password, member.passwordHash);
+  }
+
+  const defaultCreds = await resolveGymDefaultPassword({
+    docClient,
+    tableName,
+    gymId: member.gymId,
+  });
+
+  if (defaultCreds.passwordHash) {
+    return verifyPassword(password, defaultCreds.passwordHash);
+  }
+
+  return member.passwordHash ? verifyPassword(password, member.passwordHash) : false;
+}

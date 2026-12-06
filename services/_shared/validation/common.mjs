@@ -171,11 +171,39 @@ export function getPathParam(event, name) {
 }
 
 export function validatePhone(phone, fieldName = 'phone') {
-  const cleaned = validateNonEmptyString(phone, fieldName, { min: 7, max: 20 });
-  if (!/^[+\d][\d\s\-()]{6,19}$/.test(cleaned)) {
+  if (typeof phone !== 'string') {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} must be a string`);
+  }
+  const cleaned = phone
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  const digits = cleaned.replace(/\D/g, '');
+  if (
+    cleaned.length < 7 ||
+    cleaned.length > 25 ||
+    !/^[+\d(][+\d\s\-().]{6,24}$/.test(cleaned) ||
+    digits.length < 7 ||
+    digits.length > 15
+  ) {
     throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} must be a valid phone number`);
   }
   return cleaned;
+}
+
+export function validateDefaultMemberPassword(value, fieldName = 'defaultPassword') {
+  if (typeof value !== 'string') {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, `${fieldName} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length < 2 || trimmed.length > 100) {
+    throw new AppError(
+      400,
+      ERROR_CODES.INVALID_INPUT,
+      `${fieldName} must be between 2 and 100 characters`
+    );
+  }
+  return trimmed;
 }
 
 export function validatePositiveNumber(value, fieldName, { min = 0, max = 1000000, integer = false } = {}) {

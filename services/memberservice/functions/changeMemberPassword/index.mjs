@@ -11,8 +11,7 @@ import { withHandler } from '../../../_shared/middleware/auth.mjs';
 import {
   getMemberAuthContext,
   hashPassword,
-  resolveGymDefaultPassword,
-  verifyPassword,
+  verifyMemberPassword,
 } from '../../../_shared/utils/memberAuth.mjs';
 import { AppError, ok } from '../../../_shared/utils/response.mjs';
 import { parseJsonBody } from '../../../_shared/validation/common.mjs';
@@ -67,19 +66,12 @@ export function createHandler({ docClient, secretsClient } = {}) {
       throw new AppError(403, ERROR_CODES.FORBIDDEN, 'Member account is not active');
     }
 
-    let currentValid = false;
-    if (member.passwordHash) {
-      currentValid = verifyPassword(body.currentPassword, member.passwordHash);
-    } else {
-      const defaultCreds = await resolveGymDefaultPassword({
-        docClient: db,
-        tableName,
-        gymId: memberAuth.gymId,
-      });
-      if (defaultCreds.passwordHash) {
-        currentValid = verifyPassword(body.currentPassword, defaultCreds.passwordHash);
-      }
-    }
+    const currentValid = await verifyMemberPassword({
+      docClient: db,
+      tableName,
+      member,
+      password: body.currentPassword,
+    });
 
     if (!currentValid) {
       throw new AppError(401, ERROR_CODES.INVALID_CREDENTIALS, 'Current password is incorrect');
