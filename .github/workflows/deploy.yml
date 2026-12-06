@@ -316,3 +316,51 @@ jobs:
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
+
+      - name: Publish HTTP API stage and verify cross-stack routes
+        if: steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.gymservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.staffservice == 'true' || steps.changes.outputs.crmservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true'
+        run: |
+          HTTP_API_ID=$(aws cloudformation describe-stacks \
+            --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
+            --query "Stacks[0].Outputs[?OutputKey=='HttpApiId'].OutputValue" \
+            --output text)
+          AUTH_API_URL=$(aws cloudformation describe-stacks \
+            --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
+            --query "Stacks[0].Outputs[?OutputKey=='AuthApiUrl'].OutputValue" \
+            --output text)
+          echo "HttpApiId=${HTTP_API_ID}"
+          echo "AuthApiUrl=${AUTH_API_URL}"
+
+          echo "=== Stages on ${HTTP_API_ID} ==="
+          aws apigatewayv2 get-stages \
+            --api-id "$HTTP_API_ID" \
+            --query "Items[].[StageName,AutoDeploy,DeploymentId]" \
+            --output table
+
+          AUTO_DEPLOY=$(aws apigatewayv2 get-stage \
+            --api-id "$HTTP_API_ID" \
+            --stage-name '$default' \
+            --query "AutoDeploy" \
+            --output text || true)
+          if [ "$AUTO_DEPLOY" != "True" ] && [ "$AUTO_DEPLOY" != "true" ]; then
+            echo "Enabling AutoDeploy on \$default stage for cross-stack routes..."
+            aws apigatewayv2 update-stage \
+              --api-id "$HTTP_API_ID" \
+              --stage-name '$default' \
+              --auto-deploy >/dev/null 2>&1 || \
+            aws apigatewayv2 create-deployment \
+              --api-id "$HTTP_API_ID" \
+              --stage-name '$default' >/dev/null
+          fi
+
+          echo "=== Registered Routes on ${HTTP_API_ID} ==="
+          aws apigatewayv2 get-routes \
+            --api-id "$HTTP_API_ID" \
+            --query "Items[].RouteKey" \
+            --output table | tee -a "$GITHUB_STEP_SUMMARY"
+
+          echo "=== Endpoint Status Checks ==="
+          for path in "/health" "/gyms/test/members" "/gyms/test/attendance" "/staff/invites" "/gyms/test/leads" "/gyms/test/analytics/dashboard"; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_API_URL}${path}")
+            echo "GET ${AUTH_API_URL}${path} -> HTTP ${code}"
+          done
