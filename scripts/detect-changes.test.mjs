@@ -4,6 +4,7 @@ import {
   detectChangedServices,
   resolveServicesForRun,
 } from './detect-changes.mjs';
+import { resolveDeployCorsParams } from './resolve-deploy-params.mjs';
 
 const BASE_FALSE = {
   dynamodb: false,
@@ -117,4 +118,36 @@ test('resolveServicesForRun handles workflow_dispatch targets and unreachable ba
     }),
     BASE_ALL_TRUE
   );
+});
+
+test('resolveDeployCorsParams splits multi-origin CORS/OAuth URLs cleanly with NONE sentinels', () => {
+  const multi = resolveDeployCorsParams({
+    stage: 'dev',
+    rawCorsAllowedOrigin:
+      'https://gymfitnix.in/, https://fitnix-frontend.amplify.app, https://fitnix.ashishrautela.in/, http://localhost:5173',
+    rawOAuthCallbackUrl: 'https://fitnix-frontend.amplify.app/auth/callback',
+  });
+  assert.equal(multi.FRONTEND_ORIGIN, 'https://gymfitnix.in');
+  assert.equal(multi.EXTRA_ORIGIN_2, 'https://fitnix-frontend.amplify.app');
+  assert.equal(multi.EXTRA_ORIGIN_3, 'https://fitnix.ashishrautela.in');
+  assert.equal(multi.EXTRA_ORIGIN_4, 'NONE');
+  assert.equal(
+    multi.EXTRA_CORS_ORIGINS,
+    'https://fitnix-frontend.amplify.app|https://fitnix.ashishrautela.in'
+  );
+  assert.equal(multi.INCLUDE_LOCALHOST, 'true');
+  assert.equal(multi.CALLBACK_URL, 'https://fitnix-frontend.amplify.app/auth/callback');
+  assert.equal(multi.CALLBACK_URL_2, 'https://gymfitnix.in/auth/callback');
+  assert.equal(multi.CALLBACK_URL_3, 'https://fitnix.ashishrautela.in/auth/callback');
+  assert.equal(multi.CALLBACK_URL_4, 'NONE');
+  assert.equal(multi.LOGOUT_URL, 'https://gymfitnix.in');
+  assert.equal(multi.LOGOUT_URL_3, 'https://fitnix.ashishrautela.in');
+
+  const prodSingle = resolveDeployCorsParams({
+    stage: 'prod',
+    rawCorsAllowedOrigin: 'https://gymfitnix.in/',
+  });
+  assert.equal(prodSingle.INCLUDE_LOCALHOST, 'false');
+  assert.equal(prodSingle.EXTRA_CORS_ORIGINS, 'NONE');
+  assert.equal(prodSingle.CALLBACK_URL, 'https://gymfitnix.in/auth/callback');
 });

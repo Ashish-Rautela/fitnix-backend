@@ -30,7 +30,11 @@ export function detectChangedServices(changedFiles) {
     const file = String(rawFile || '').replace(/\\/g, '/').trim();
     if (!file || file.endsWith('.md')) continue;
 
-    if (file === '.github/workflows/deploy.yml' || file === 'scripts/stage-service.mjs') {
+    if (
+      file === '.github/workflows/deploy.yml' ||
+      file === 'scripts/stage-service.mjs' ||
+      file === 'scripts/resolve-deploy-params.mjs'
+    ) {
       return { ...ALL_TRUE };
     }
 
