@@ -3,20 +3,24 @@ import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const APP_SERVICES = [
+  'identityservice',
+  'gymservice',
+  'memberservice',
+  'staffservice',
+  'crmservice',
+  'attendanceservice',
+  'analyticsservice',
+];
+
 const ALL_TRUE = Object.freeze({
   dynamodb: true,
-  identityservice: true,
-  memberservice: true,
-  attendanceservice: true,
-  analyticsservice: true,
+  ...Object.fromEntries(APP_SERVICES.map((svc) => [svc, true])),
 });
 
 const ALL_FALSE = Object.freeze({
   dynamodb: false,
-  identityservice: false,
-  memberservice: false,
-  attendanceservice: false,
-  analyticsservice: false,
+  ...Object.fromEntries(APP_SERVICES.map((svc) => [svc, false])),
 });
 
 export function detectChangedServices(changedFiles) {
@@ -34,24 +38,14 @@ export function detectChangedServices(changedFiles) {
       result.dynamodb = true;
     }
 
-    if (
-      file.startsWith('services/identityservice/') ||
-      file === 'scripts/stage-identity.mjs' ||
-      file === 'services/_shared/health.mjs'
-    ) {
+    if (file === 'scripts/stage-identity.mjs' || file === 'services/_shared/health.mjs') {
       result.identityservice = true;
     }
 
-    if (file.startsWith('services/memberservice/')) {
-      result.memberservice = true;
-    }
-
-    if (file.startsWith('services/attendanceservice/')) {
-      result.attendanceservice = true;
-    }
-
-    if (file.startsWith('services/analyticsservice/')) {
-      result.analyticsservice = true;
+    for (const svc of APP_SERVICES) {
+      if (file.startsWith(`services/${svc}/`)) {
+        result[svc] = true;
+      }
     }
 
     if (
@@ -59,10 +53,9 @@ export function detectChangedServices(changedFiles) {
       file !== 'services/_shared/health.mjs' &&
       file !== 'services/_shared/package.json'
     ) {
-      result.identityservice = true;
-      result.memberservice = true;
-      result.attendanceservice = true;
-      result.analyticsservice = true;
+      for (const svc of APP_SERVICES) {
+        result[svc] = true;
+      }
     }
   }
 

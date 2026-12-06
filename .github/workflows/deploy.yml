@@ -19,7 +19,10 @@ on:
           - auto
           - dynamodb
           - identityservice
+          - gymservice
           - memberservice
+          - staffservice
+          - crmservice
           - attendanceservice
           - analyticsservice
 
@@ -62,7 +65,7 @@ jobs:
           echo "No deployable service changes detected — skipped AWS deploy." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup AWS SAM
-        if: steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true'
+        if: steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.gymservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.staffservice == 'true' || steps.changes.outputs.crmservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true'
         uses: aws-actions/setup-sam@v2
 
       - name: Configure AWS credentials
@@ -79,7 +82,7 @@ jobs:
           STAGE="${{ github.event.inputs.stage || vars.DEPLOY_STAGE || 'dev' }}"
           echo "DEPLOY_STAGE=${STAGE}" >> "$GITHUB_ENV"
 
-          if [ "${{ steps.changes.outputs.identityservice }}" = "true" ] || [ "${{ steps.changes.outputs.memberservice }}" = "true" ] || [ "${{ steps.changes.outputs.attendanceservice }}" = "true" ] || [ "${{ steps.changes.outputs.analyticsservice }}" = "true" ]; then
+          if [ "${{ steps.changes.outputs.identityservice }}" = "true" ] || [ "${{ steps.changes.outputs.gymservice }}" = "true" ] || [ "${{ steps.changes.outputs.memberservice }}" = "true" ] || [ "${{ steps.changes.outputs.staffservice }}" = "true" ] || [ "${{ steps.changes.outputs.crmservice }}" = "true" ] || [ "${{ steps.changes.outputs.attendanceservice }}" = "true" ] || [ "${{ steps.changes.outputs.analyticsservice }}" = "true" ]; then
             FRONTEND_ORIGIN="${{ secrets.CORS_ALLOWED_ORIGIN || vars.CORS_ALLOWED_ORIGIN }}"
             FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://app.example.com}"
             FRONTEND_ORIGIN="${FRONTEND_ORIGIN%/}"
@@ -124,7 +127,7 @@ jobs:
           fi
 
       - name: Deploy DynamoDB CloudFormation stack
-        if: steps.changes.outputs.dynamodb == 'true' || steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true'
+        if: steps.changes.outputs.dynamodb == 'true' || steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.gymservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.staffservice == 'true' || steps.changes.outputs.crmservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true'
         run: |
           if [ "${{ steps.changes.outputs.dynamodb }}" = "true" ] || ! aws cloudformation describe-stacks --stack-name "fitnix-infra-dynamodb-${DEPLOY_STAGE}" >/dev/null 2>&1; then
             aws cloudformation deploy \
@@ -180,6 +183,28 @@ jobs:
             --query "Stacks[0].Outputs[*].[OutputKey,OutputValue]" \
             --output table | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Stage and validate Gym Service CloudFormation bundle
+        if: steps.changes.outputs.gymservice == 'true'
+        run: |
+          node scripts/stage-service.mjs gymservice
+          sam validate --template-file .build/gymservice/template.yaml
+
+      - name: Deploy Gym Service CloudFormation stack
+        if: steps.changes.outputs.gymservice == 'true'
+        run: |
+          sam deploy \
+            --template-file .build/gymservice/template.yaml \
+            --stack-name "fitnix-gymservice-${DEPLOY_STAGE}" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
+            --parameter-overrides \
+              "Stage=${DEPLOY_STAGE}" \
+              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
+
       - name: Stage and validate Members Service CloudFormation bundle
         if: steps.changes.outputs.memberservice == 'true'
         run: |
@@ -192,6 +217,50 @@ jobs:
           sam deploy \
             --template-file .build/memberservice/template.yaml \
             --stack-name "fitnix-memberservice-${DEPLOY_STAGE}" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
+            --parameter-overrides \
+              "Stage=${DEPLOY_STAGE}" \
+              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
+
+      - name: Stage and validate Staff Service CloudFormation bundle
+        if: steps.changes.outputs.staffservice == 'true'
+        run: |
+          node scripts/stage-service.mjs staffservice
+          sam validate --template-file .build/staffservice/template.yaml
+
+      - name: Deploy Staff Service CloudFormation stack
+        if: steps.changes.outputs.staffservice == 'true'
+        run: |
+          sam deploy \
+            --template-file .build/staffservice/template.yaml \
+            --stack-name "fitnix-staffservice-${DEPLOY_STAGE}" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
+            --parameter-overrides \
+              "Stage=${DEPLOY_STAGE}" \
+              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
+
+      - name: Stage and validate CRM Service CloudFormation bundle
+        if: steps.changes.outputs.crmservice == 'true'
+        run: |
+          node scripts/stage-service.mjs crmservice
+          sam validate --template-file .build/crmservice/template.yaml
+
+      - name: Deploy CRM Service CloudFormation stack
+        if: steps.changes.outputs.crmservice == 'true'
+        run: |
+          sam deploy \
+            --template-file .build/crmservice/template.yaml \
+            --stack-name "fitnix-crmservice-${DEPLOY_STAGE}" \
             --resolve-s3 \
             --capabilities CAPABILITY_IAM \
             --parameter-overrides \

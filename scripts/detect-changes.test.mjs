@@ -5,144 +5,107 @@ import {
   resolveServicesForRun,
 } from './detect-changes.mjs';
 
+const BASE_FALSE = {
+  dynamodb: false,
+  identityservice: false,
+  gymservice: false,
+  memberservice: false,
+  staffservice: false,
+  crmservice: false,
+  attendanceservice: false,
+  analyticsservice: false,
+};
+
+const BASE_ALL_TRUE = {
+  dynamodb: true,
+  identityservice: true,
+  gymservice: true,
+  memberservice: true,
+  staffservice: true,
+  crmservice: true,
+  attendanceservice: true,
+  analyticsservice: true,
+};
+
 test('detectChangedServices targets only the changed microservice', () => {
   assert.deepEqual(
     detectChangedServices(['services/identityservice/functions/login/index.mjs']),
-    {
-      dynamodb: false,
-      identityservice: true,
-      memberservice: false,
-      attendanceservice: false,
-      analyticsservice: false,
-    }
+    { ...BASE_FALSE, identityservice: true }
+  );
+  assert.deepEqual(
+    detectChangedServices(['services/gymservice/functions/createGym/index.mjs']),
+    { ...BASE_FALSE, gymservice: true }
   );
   assert.deepEqual(
     detectChangedServices(['services/memberservice/functions/createMember/index.mjs']),
-    {
-      dynamodb: false,
-      identityservice: false,
-      memberservice: true,
-      attendanceservice: false,
-      analyticsservice: false,
-    }
+    { ...BASE_FALSE, memberservice: true }
+  );
+  assert.deepEqual(
+    detectChangedServices(['services/staffservice/functions/createStaff/index.mjs']),
+    { ...BASE_FALSE, staffservice: true }
+  );
+  assert.deepEqual(
+    detectChangedServices(['services/crmservice/functions/createLead/index.mjs']),
+    { ...BASE_FALSE, crmservice: true }
   );
   assert.deepEqual(
     detectChangedServices(['services/attendanceservice/functions/scanQrCheckIn/index.mjs']),
-    {
-      dynamodb: false,
-      identityservice: false,
-      memberservice: false,
-      attendanceservice: true,
-      analyticsservice: false,
-    }
+    { ...BASE_FALSE, attendanceservice: true }
   );
   assert.deepEqual(
     detectChangedServices(['services/analyticsservice/functions/getDashboardAnalytics/index.mjs']),
-    {
-      dynamodb: false,
-      identityservice: false,
-      memberservice: false,
-      attendanceservice: false,
-      analyticsservice: true,
-    }
+    { ...BASE_FALSE, analyticsservice: true }
   );
   assert.deepEqual(
     detectChangedServices(['services/_shared/health.mjs']),
-    {
-      dynamodb: false,
-      identityservice: true,
-      memberservice: false,
-      attendanceservice: false,
-      analyticsservice: false,
-    }
+    { ...BASE_FALSE, identityservice: true }
   );
   assert.deepEqual(
     detectChangedServices(['services/_infra/dynamodb/template.yaml']),
-    {
-      dynamodb: true,
-      identityservice: false,
-      memberservice: false,
-      attendanceservice: false,
-      analyticsservice: false,
-    }
+    { ...BASE_FALSE, dynamodb: true }
   );
 });
 
 test('detectChangedServices deploys all service stacks when shared utilities change', () => {
   assert.deepEqual(
     detectChangedServices(['services/_shared/utils/response.mjs']),
-    {
-      dynamodb: false,
-      identityservice: true,
-      memberservice: true,
-      attendanceservice: true,
-      analyticsservice: true,
-    }
+    { ...BASE_ALL_TRUE, dynamodb: false }
   );
 });
 
 test('detectChangedServices skips all deploys for docs or unbuilt services', () => {
   const res = detectChangedServices([
     'README.md',
+    'services/gymservice/README.md',
     'services/memberservice/README.md',
     'services/attendanceservice/README.md',
     'services/analyticsservice/README.md',
     'services/staffservice/README.md',
+    'services/crmservice/README.md',
   ]);
-  assert.deepEqual(res, {
-    dynamodb: false,
-    identityservice: false,
-    memberservice: false,
-    attendanceservice: false,
-    analyticsservice: false,
-  });
+  assert.deepEqual(res, BASE_FALSE);
 });
 
 test('detectChangedServices deploys all stacks when deploy.yml or stage-service.mjs changes', () => {
-  const expected = {
-    dynamodb: true,
-    identityservice: true,
-    memberservice: true,
-    attendanceservice: true,
-    analyticsservice: true,
-  };
-  assert.deepEqual(detectChangedServices(['.github/workflows/deploy.yml']), expected);
-  assert.deepEqual(detectChangedServices(['scripts/stage-service.mjs']), expected);
+  assert.deepEqual(detectChangedServices(['.github/workflows/deploy.yml']), BASE_ALL_TRUE);
+  assert.deepEqual(detectChangedServices(['scripts/stage-service.mjs']), BASE_ALL_TRUE);
 });
 
 test('resolveServicesForRun handles workflow_dispatch targets and unreachable base SHA', () => {
   assert.deepEqual(
-    resolveServicesForRun({ eventName: 'workflow_dispatch', targetService: 'attendanceservice' }),
-    {
-      dynamodb: false,
-      identityservice: false,
-      memberservice: false,
-      attendanceservice: true,
-      analyticsservice: false,
-    }
+    resolveServicesForRun({ eventName: 'workflow_dispatch', targetService: 'staffservice' }),
+    { ...BASE_FALSE, staffservice: true }
   );
   assert.deepEqual(
     resolveServicesForRun({ eventName: 'workflow_dispatch', targetService: 'all' }),
-    {
-      dynamodb: true,
-      identityservice: true,
-      memberservice: true,
-      attendanceservice: true,
-      analyticsservice: true,
-    }
+    BASE_ALL_TRUE
   );
   assert.deepEqual(
     resolveServicesForRun({
       eventName: 'push',
       beforeSha: '0000000000000000000000000000000000000000',
     }),
-    {
-      dynamodb: true,
-      identityservice: true,
-      memberservice: true,
-      attendanceservice: true,
-      analyticsservice: true,
-    }
+    BASE_ALL_TRUE
   );
   assert.deepEqual(
     resolveServicesForRun({
@@ -152,12 +115,6 @@ test('resolveServicesForRun handles workflow_dispatch targets and unreachable ba
         throw new Error('missing commit');
       },
     }),
-    {
-      dynamodb: true,
-      identityservice: true,
-      memberservice: true,
-      attendanceservice: true,
-      analyticsservice: true,
-    }
+    BASE_ALL_TRUE
   );
 });
