@@ -150,4 +150,12 @@ test('resolveDeployCorsParams splits multi-origin CORS/OAuth URLs cleanly with N
   assert.equal(prodSingle.INCLUDE_LOCALHOST, 'false');
   assert.equal(prodSingle.EXTRA_CORS_ORIGINS, 'NONE');
   assert.equal(prodSingle.CALLBACK_URL, 'https://gymfitnix.in/auth/callback');
+
+  const repaired = resolveDeployCorsParams({
+    stage: 'dev',
+    rawCorsAllowedOrigin: 'https:localhost:5173, https://gymfitnix.in/some/path',
+  });
+  assert.equal(repaired.FRONTEND_ORIGIN, 'https://localhost:5173');
+  assert.equal(repaired.EXTRA_ORIGIN_2, 'https://gymfitnix.in');
+  assert.equal(repaired.CALLBACK_URL_2, 'https://gymfitnix.in/auth/callback');
 });
