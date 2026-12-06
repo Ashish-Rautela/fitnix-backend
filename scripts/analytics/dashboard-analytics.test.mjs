@@ -83,6 +83,19 @@ test('getDashboardAnalytics computes growth, plan revenue, retention, expiring s
     { memberId: 'm1', date: '2026-11-30' },
   ];
 
+  const staff = [
+    { staffId: 's1', role: ROLES.TRAINER, status: STATUS.ACTIVE, linkedUserId: 'u1' },
+    { staffId: 's2', role: ROLES.STAFF, status: STATUS.ACTIVE },
+    { staffId: 's3', role: ROLES.TRAINER, status: STATUS.ARCHIVED },
+  ];
+
+  const leads = [
+    { leadId: 'l1', status: 'NEW' },
+    { leadId: 'l2', status: 'TRIAL' },
+    { leadId: 'l3', status: 'CONVERTED' },
+    { leadId: 'l4', status: 'LOST' },
+  ];
+
   const db = {
     send: async (cmd) => {
       if (cmd.constructor.name === 'GetCommand') {
@@ -92,6 +105,8 @@ test('getDashboardAnalytics computes growth, plan revenue, retention, expiring s
       if (vals[':prefix'] === 'MEMBER#') return { Items: members };
       if (vals[':prefix'] === 'PLAN#') return { Items: plans };
       if (vals[':prefix'] === 'MEMBERSHIP#') return { Items: memberships };
+      if (vals[':prefix'] === 'STAFF#') return { Items: staff };
+      if (vals[':prefix'] === 'LEAD#') return { Items: leads };
       if (vals[':startSk'] && vals[':endSk']) {
         assert.equal(vals[':startSk'], 'ATTENDANCE#2026-11-02');
         assert.equal(vals[':endSk'], 'ATTENDANCE#2026-12-01~');
@@ -146,7 +161,18 @@ test('getDashboardAnalytics computes growth, plan revenue, retention, expiring s
   assert.equal(data.expiringSoon.expiringIn7Days.length, 1);
   assert.equal(data.expiringSoon.expiringIn7Days[0].memberId, 'm1');
   assert.equal(data.expiringSoon.expiringIn7Days[0].daysRemaining, 4);
+  assert.equal(data.expiringSoon.expiringIn30Days.length, 2);
   assert.equal(data.expiringSoon.expiringIn30DaysCount, 2);
+
+  assert.equal(data.crm.totalLeads, 4);
+  assert.equal(data.crm.openLeads, 2);
+  assert.equal(data.crm.convertedLeads, 1);
+  assert.equal(data.crm.lostLeads, 1);
+  assert.equal(data.crm.conversionRate, 25);
+
+  assert.equal(data.staff.totalStaff, 2);
+  assert.equal(data.staff.activeTrainers, 1);
+  assert.equal(data.staff.linkedAccounts, 1);
 
   assert.equal(data.attendanceTrend.length, 7);
   assert.equal(data.attendanceTrend[6].date, '2026-12-01');

@@ -1,8 +1,9 @@
-import { GetCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   formatMember,
+  formatMembershipRecord,
   getDocClient,
   getGymCoreTableName,
   keys,
@@ -20,8 +21,9 @@ export function createHandler({ docClient, secretsClient } = {}) {
 
     let memberRes;
     let gymRes;
+    let historyRes;
     try {
-      [memberRes, gymRes] = await Promise.all([
+      [memberRes, gymRes, historyRes] = await Promise.all([
         db.send(
           new GetCommand({
             TableName: tableName,
@@ -32,6 +34,18 @@ export function createHandler({ docClient, secretsClient } = {}) {
           new GetCommand({
             TableName: tableName,
             Key: keys.gymProfile(memberAuth.gymId),
+          })
+        ),
+        db.send(
+          new QueryCommand({
+            TableName: tableName,
+            KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+            ExpressionAttributeValues: {
+              ':pk': `GYM#${memberAuth.gymId}`,
+              ':prefix': `MEMBERSHIP#${memberAuth.memberId}#`,
+            },
+            ScanIndexForward: false,
+            Limit: 25,
           })
         ),
       ]);
@@ -51,6 +65,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
     return ok(
       {
         member: formatMember(member),
+        membershipHistory: (historyRes?.Items || []).map(formatMembershipRecord),
         gym: gym
           ? {
               gymId: gym.gymId,

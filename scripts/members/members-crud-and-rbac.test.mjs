@@ -372,3 +372,35 @@ test('listMembers paginates across >limit active members without skipping and re
   assert.equal(badCursorRes.statusCode, 400);
   assert.equal(parseBody(badCursorRes).code, 'INVALID_INPUT');
 });
+
+test('getMember includes membershipHistory sorted newest-first alongside formatted member', async () => {
+  const db = {
+    send: async (cmd) => {
+      if (cmd.constructor.name === 'GetCommand') {
+        const { PK, SK } = cmd.input.Key;
+        if (PK.startsWith('USER#') && SK === 'GYM#gym-1') {
+          return { Item: { gymId: 'gym-1', role: ROLES.STAFF, status: STATUS.ACTIVE } };
+        }
+        if (SK === 'MEMBER#mem-1') {
+          return { Item: { memberId: 'mem-1', gymId: 'gym-1', fullName: 'Asha', phone: '9876543210', status: STATUS.ACTIVE } };
+        }
+      }
+      if (cmd.constructor.name === 'QueryCommand') {
+        return {
+          Items: [
+            { assignmentId: 'a2', gymId: 'gym-1', memberId: 'mem-1', planId: 'p2', planName: 'Quarterly', durationDays: 90, price: 3000, currency: 'INR', startDate: '2026-12-01', endDate: '2027-03-01' },
+            { assignmentId: 'a1', gymId: 'gym-1', memberId: 'mem-1', planId: 'p1', planName: 'Monthly', durationDays: 30, price: 1200, currency: 'INR', startDate: '2026-11-01', endDate: '2026-12-01' },
+          ],
+        };
+      }
+      return {};
+    },
+  };
+
+  const res = await getMemberHandler({ docClient: db })(makeEvent({ memberId: 'mem-1' }));
+  assert.equal(res.statusCode, 200);
+  const data = parseBody(res).data;
+  assert.equal(data.member.memberId, 'mem-1');
+  assert.equal(data.membershipHistory.length, 2);
+  assert.equal(data.membershipHistory[0].assignmentId, 'a2');
+});

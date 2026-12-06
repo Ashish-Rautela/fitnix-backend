@@ -94,3 +94,24 @@ functions:
       - httpApi:
           path: /member/me/attendance
           method: get
+  verifyQrCode:
+    handler: functions/verifyQrCode/index.handler
+    events:
+      - httpApi:
+          path: /attendance/qr/verify
+          method: get
+  checkOutAttendance:
+    handler: functions/checkOutAttendance/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/attendance/check-out
+          method: post
+  staffAttendance:
+    handler: functions/staffAttendance/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/attendance/staff/check-in
+          method: post
+      - httpApi:
+          path: /gyms/{gymId}/attendance/staff
+          method: get

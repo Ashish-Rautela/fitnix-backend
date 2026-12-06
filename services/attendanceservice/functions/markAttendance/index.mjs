@@ -3,6 +3,7 @@ import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import {
   CHECKIN_METHODS,
+  CHECKIN_MODES,
   ENTITY_TYPES,
   MEMBER_ADMIN_ROLES,
   MEMBER_WRITE_ROLES,
@@ -61,15 +62,32 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     }
 
     let memberRes;
+    let settingsRes;
     try {
-      memberRes = await db.send(
-        new GetCommand({
-          TableName: tableName,
-          Key: keys.member(gymId, memberId),
-        })
-      );
+      [memberRes, settingsRes] = await Promise.all([
+        db.send(
+          new GetCommand({
+            TableName: tableName,
+            Key: keys.member(gymId, memberId),
+          })
+        ),
+        db.send(
+          new GetCommand({
+            TableName: tableName,
+            Key: keys.gymSettings(gymId),
+          })
+        ),
+      ]);
     } catch (err) {
       throw mapDynamoError(err);
+    }
+
+    if (settingsRes?.Item?.checkinMode === CHECKIN_MODES.QR_ONLY) {
+      throw new AppError(
+        403,
+        ERROR_CODES.CHECKIN_MODE_DISABLED,
+        'Manual check-in is disabled by gym settings (QR-only mode enabled)'
+      );
     }
 
     const member = memberRes?.Item;

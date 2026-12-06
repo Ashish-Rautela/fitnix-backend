@@ -1,8 +1,10 @@
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import {
+  LEAD_STATUS,
   MEMBER_READ_ROLES,
   MEMBERSHIP_STATUS,
+  ROLES,
   STATUS,
 } from '../../../_shared/constants/roles.mjs';
 import {
@@ -85,13 +87,14 @@ export function computeDashboardMetrics({
   planItems = [],
   membershipItems = [],
   attendanceItems = [],
+  staffItems = [],
+  leadItems = [],
   days = 30,
   now = new Date(),
 }) {
   const todayIso = now.toISOString().slice(0, 10);
   const thisMonth = getMonthKey(now, 0);
   const lastMonth = getMonthKey(now, -1);
-  const in7DaysIso = addDays(todayIso, 7);
   const in30DaysIso = addDays(todayIso, 30);
   const trendStartIso = addDays(todayIso, -(days - 1));
   const thirtyDaysAgoIso = addDays(todayIso, -29);
@@ -109,8 +112,7 @@ export function computeDashboardMetrics({
   let newMembersLastMonth = 0;
   let estimatedActivePlanValue = 0;
 
-  const expiringIn7Days = [];
-  let expiringIn30DaysCount = 0;
+  const expiringIn30Days = [];
 
   const last6Months = Array.from({ length: 6 }, (_, idx) => getMonthKey(now, idx - 5));
   const growthMap = new Map(
@@ -130,20 +132,15 @@ export function computeDashboardMetrics({
       if (typeof m.planPrice === 'number') {
         estimatedActivePlanValue += m.planPrice;
       }
-      if (m.membershipEndDate && m.membershipEndDate >= todayIso) {
-        if (m.membershipEndDate <= in30DaysIso) {
-          expiringIn30DaysCount += 1;
-        }
-        if (m.membershipEndDate <= in7DaysIso) {
-          expiringIn7Days.push({
-            memberId: m.memberId,
-            fullName: m.fullName,
-            phone: m.phone,
-            currentPlanName: m.currentPlanName,
-            membershipEndDate: m.membershipEndDate,
-            daysRemaining: daysBetween(todayIso, m.membershipEndDate),
-          });
-        }
+      if (m.membershipEndDate && m.membershipEndDate >= todayIso && m.membershipEndDate <= in30DaysIso) {
+        expiringIn30Days.push({
+          memberId: m.memberId,
+          fullName: m.fullName,
+          phone: m.phone,
+          currentPlanName: m.currentPlanName,
+          membershipEndDate: m.membershipEndDate,
+          daysRemaining: daysBetween(todayIso, m.membershipEndDate),
+        });
       }
     } else if (m.membershipStatus === MEMBERSHIP_STATUS.EXPIRED) {
       expiredMemberships += 1;
@@ -160,7 +157,9 @@ export function computeDashboardMetrics({
     }
   }
 
-  expiringIn7Days.sort((a, b) => a.membershipEndDate.localeCompare(b.membershipEndDate));
+  expiringIn30Days.sort((a, b) => a.membershipEndDate.localeCompare(b.membershipEndDate));
+  const expiringIn7Days = expiringIn30Days.filter((item) => item.daysRemaining <= 7);
+  const expiringIn30DaysCount = expiringIn30Days.length;
 
   const memberGrowthPercent =
     newMembersLastMonth === 0
@@ -261,6 +260,28 @@ export function computeDashboardMetrics({
     nonArchivedMembers.find((m) => m.currency)?.currency ||
     'USD';
 
+  // CRM Leads summary
+  const leadsByStatus = Object.fromEntries(Object.values(LEAD_STATUS).map((s) => [s, 0]));
+  for (const lead of leadItems) {
+    const st = lead.status || LEAD_STATUS.NEW;
+    leadsByStatus[st] = (leadsByStatus[st] || 0) + 1;
+  }
+  const totalLeads = leadItems.length;
+  const convertedLeads = leadsByStatus[LEAD_STATUS.CONVERTED] || 0;
+  const openLeads =
+    (leadsByStatus[LEAD_STATUS.NEW] || 0) +
+    (leadsByStatus[LEAD_STATUS.CONTACTED] || 0) +
+    (leadsByStatus[LEAD_STATUS.TRIAL] || 0);
+  const conversionRate =
+    totalLeads === 0 ? 0 : Number(((convertedLeads / totalLeads) * 100).toFixed(1));
+
+  // Staff summary
+  const activeStaff = staffItems.filter((s) => s.status !== STATUS.ARCHIVED);
+  const activeTrainers = activeStaff.filter(
+    (s) => s.status === STATUS.ACTIVE && s.role === ROLES.TRAINER
+  ).length;
+  const linkedStaffAccounts = activeStaff.filter((s) => Boolean(s.linkedUserId)).length;
+
   return {
     summary: {
       totalMembers,
@@ -289,7 +310,21 @@ export function computeDashboardMetrics({
     planBreakdown,
     expiringSoon: {
       expiringIn7Days,
+      expiringIn30Days,
       expiringIn30DaysCount,
+    },
+    crm: {
+      totalLeads,
+      openLeads,
+      convertedLeads,
+      lostLeads: leadsByStatus[LEAD_STATUS.LOST] || 0,
+      conversionRate,
+      byStatus: leadsByStatus,
+    },
+    staff: {
+      totalStaff: activeStaff.length,
+      activeTrainers,
+      linkedAccounts: linkedStaffAccounts,
     },
     attendanceTrend,
     memberGrowthTrend: [...growthMap.values()],
@@ -332,13 +367,18 @@ export function createHandler({ docClient, getNow = () => new Date() } = {}) {
     let planItems;
     let membershipItems;
     let attendanceItems;
+    let staffItems;
+    let leadItems;
     try {
-      [memberItems, planItems, membershipItems, attendanceItems] = await Promise.all([
-        queryPartitionPrefix(db, tableName, pk, 'MEMBER#'),
-        queryPartitionPrefix(db, tableName, pk, 'PLAN#'),
-        queryPartitionPrefix(db, tableName, pk, 'MEMBERSHIP#'),
-        queryAttendanceWindow(db, tableName, pk, attendanceStartIso, todayIso),
-      ]);
+      [memberItems, planItems, membershipItems, attendanceItems, staffItems, leadItems] =
+        await Promise.all([
+          queryPartitionPrefix(db, tableName, pk, 'MEMBER#'),
+          queryPartitionPrefix(db, tableName, pk, 'PLAN#'),
+          queryPartitionPrefix(db, tableName, pk, 'MEMBERSHIP#'),
+          queryAttendanceWindow(db, tableName, pk, attendanceStartIso, todayIso),
+          queryPartitionPrefix(db, tableName, pk, 'STAFF#'),
+          queryPartitionPrefix(db, tableName, pk, 'LEAD#'),
+        ]);
     } catch (err) {
       throw mapDynamoError(err);
     }
@@ -348,6 +388,8 @@ export function createHandler({ docClient, getNow = () => new Date() } = {}) {
       planItems,
       membershipItems,
       attendanceItems,
+      staffItems,
+      leadItems,
       days,
       now,
     });

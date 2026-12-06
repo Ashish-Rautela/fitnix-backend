@@ -1,8 +1,9 @@
-import { GetCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { MEMBER_READ_ROLES } from '../../../_shared/constants/roles.mjs';
 import {
   formatMember,
+  formatMembershipRecord,
   getDocClient,
   getGymCoreTableName,
   keys,
@@ -34,13 +35,28 @@ export function createHandler({ docClient } = {}) {
     });
 
     let result;
+    let historyRes;
     try {
-      result = await db.send(
-        new GetCommand({
-          TableName: tableName,
-          Key: keys.member(gymId, memberId),
-        })
-      );
+      [result, historyRes] = await Promise.all([
+        db.send(
+          new GetCommand({
+            TableName: tableName,
+            Key: keys.member(gymId, memberId),
+          })
+        ),
+        db.send(
+          new QueryCommand({
+            TableName: tableName,
+            KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+            ExpressionAttributeValues: {
+              ':pk': `GYM#${gymId}`,
+              ':prefix': `MEMBERSHIP#${memberId}#`,
+            },
+            ScanIndexForward: false,
+            Limit: 25,
+          })
+        ),
+      ]);
     } catch (err) {
       throw mapDynamoError(err);
     }
@@ -49,7 +65,13 @@ export function createHandler({ docClient } = {}) {
       throw new AppError(404, ERROR_CODES.MEMBER_NOT_FOUND, 'Member was not found');
     }
 
-    return ok({ member: formatMember(result.Item) }, 'Member retrieved successfully');
+    return ok(
+      {
+        member: formatMember(result.Item),
+        membershipHistory: (historyRes?.Items || []).map(formatMembershipRecord),
+      },
+      'Member retrieved successfully'
+    );
   });
 }
 

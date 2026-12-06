@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROLES, STATUS } from '../../services/_shared/constants/roles.mjs';
+import { CHECKIN_MODES, ROLES, STATUS } from '../../services/_shared/constants/roles.mjs';
 import { signMemberToken } from '../../services/_shared/utils/memberAuth.mjs';
 import { createHandler as createSetupQr } from '../../services/attendanceservice/functions/setupQrAttendance/index.mjs';
 import { createHandler as createScanQr } from '../../services/attendanceservice/functions/scanQrCheckIn/index.mjs';
@@ -11,6 +11,9 @@ import { createHandler as createMarkAttendance } from '../../services/attendance
 import { createHandler as createGetDaily } from '../../services/attendanceservice/functions/getDailyAttendance/index.mjs';
 import { createHandler as createGetMemberAtt } from '../../services/attendanceservice/functions/getMemberAttendance/index.mjs';
 import { createHandler as createGetMyProgress } from '../../services/attendanceservice/functions/getMyAttendanceProgress/index.mjs';
+import { createHandler as createVerifyQr } from '../../services/attendanceservice/functions/verifyQrCode/index.mjs';
+import { createHandler as createCheckOut } from '../../services/attendanceservice/functions/checkOutAttendance/index.mjs';
+import { createHandler as createStaffAttendance } from '../../services/attendanceservice/functions/staffAttendance/index.mjs';
 
 process.env.GYM_CORE_TABLE = 'fitnix-test-gym-core';
 process.env.COGNITO_CLIENT_ID = 'test-client-id';
@@ -292,7 +295,123 @@ test('getDailyAttendance, getMemberAttendance, and getMyAttendanceProgress retur
   assert.equal(parseBody(myRes).data.stats.currentStreak, 3);
 });
 
-test('attendanceservice template.yaml is valid SAM structure with all 6 functions and 7 routes', () => {
+test('verifyQrCode, checkOutAttendance, staffAttendance, and checkinMode settings work properly', async () => {
+  const store = new Map([
+    ['GYM#gym-1|PROFILE', { PK: 'GYM#gym-1', SK: 'PROFILE', gymId: 'gym-1', gymName: 'Fitnix Core', status: STATUS.ACTIVE }],
+    ['GYM#gym-1|ATTENDANCE_QR', { PK: 'GYM#gym-1', SK: 'ATTENDANCE_QR', gymId: 'gym-1', qrSecret: 'valid-secret-123', enabled: true }],
+    ['GYM#gym-1|SETTINGS', { PK: 'GYM#gym-1', SK: 'SETTINGS', gymId: 'gym-1', checkinMode: CHECKIN_MODES.QR_AND_MANUAL }],
+    ['GYM#gym-1|MEMBER#mem-1', { PK: 'GYM#gym-1', SK: 'MEMBER#mem-1', memberId: 'mem-1', gymId: 'gym-1', fullName: 'Neha', status: STATUS.ACTIVE }],
+    ['GYM#gym-1|STAFF#st-1', { PK: 'GYM#gym-1', SK: 'STAFF#st-1', staffId: 'st-1', gymId: 'gym-1', fullName: 'Coach Kabir', role: ROLES.TRAINER, linkedUserId: 'staff-TRAINER', status: STATUS.ACTIVE }],
+    ['GYM#gym-1|ATTENDANCE#2026-12-06#mem-1', { PK: 'GYM#gym-1', SK: 'ATTENDANCE#2026-12-06#mem-1', GSI1PK: 'MEMBER_ATTENDANCE#gym-1#mem-1', GSI1SK: '2026-12-06#09:00', checkInId: 'chk-1', gymId: 'gym-1', memberId: 'mem-1', memberName: 'Neha', date: '2026-12-06', checkedInAt: '2026-12-06T09:00:00.000Z', method: 'QR' }],
+  ]);
+
+  const db = {
+    send: async (cmd) => {
+      const name = cmd.constructor.name;
+      if (name === 'GetCommand') {
+        const { PK, SK } = cmd.input.Key;
+        if (PK.startsWith('USER#') && SK === 'GYM#gym-1') {
+          const role = PK.replace('USER#staff-', '');
+          return { Item: { gymId: 'gym-1', role, status: STATUS.ACTIVE } };
+        }
+        return { Item: store.get(`${PK}|${SK}`) };
+      }
+      if (name === 'PutCommand') {
+        const item = cmd.input.Item;
+        const key = `${item.PK}|${item.SK}`;
+        if (cmd.input.ConditionExpression && store.has(key)) {
+          const err = new Error('Duplicate');
+          err.name = 'ConditionalCheckFailedException';
+          throw err;
+        }
+        store.set(key, item);
+        return {};
+      }
+      if (name === 'QueryCommand') {
+        if (cmd.input.IndexName === 'GSI1') {
+          const gpk = cmd.input.ExpressionAttributeValues[':gpk'];
+          const pfx = cmd.input.ExpressionAttributeValues[':datePrefix'];
+          return { Items: [...store.values()].filter((it) => it.GSI1PK === gpk && it.GSI1SK.startsWith(pfx)) };
+        }
+        const pk = cmd.input.ExpressionAttributeValues[':pk'];
+        const pfx = cmd.input.ExpressionAttributeValues[':prefix'];
+        return { Items: [...store.values()].filter((it) => it.PK === pk && it.SK.startsWith(pfx)) };
+      }
+      if (name === 'UpdateCommand') {
+        const { PK, SK } = cmd.input.Key;
+        const cur = store.get(`${PK}|${SK}`);
+        if (!cur || cur.checkedOutAt) {
+          const err = new Error('Cond');
+          err.name = 'ConditionalCheckFailedException';
+          throw err;
+        }
+        const vals = cmd.input.ExpressionAttributeValues;
+        const next = { ...cur, checkedOutAt: vals[':now'], ...(vals[':uid'] ? { checkedOutBy: vals[':uid'] } : {}) };
+        store.set(`${PK}|${SK}`, next);
+        return { Attributes: next };
+      }
+      return {};
+    },
+  };
+
+  // Public QR verify
+  const verifyOk = await createVerifyQr({ docClient: db })({
+    queryStringParameters: { gymId: 'gym-1', code: 'valid-secret-123' },
+  });
+  assert.equal(verifyOk.statusCode, 200);
+  assert.equal(parseBody(verifyOk).data.valid, true);
+  assert.equal(parseBody(verifyOk).data.gymName, 'Fitnix Core');
+
+  const verifyWrong = await createVerifyQr({ docClient: db })({
+    queryStringParameters: { gymId: 'gym-1', code: 'stale-secret' },
+  });
+  assert.equal(verifyWrong.statusCode, 200);
+  assert.equal(parseBody(verifyWrong).data.valid, false);
+
+  // Check-out attendance
+  const coRes = await createCheckOut({ docClient: db })(
+    staffEvent({ role: ROLES.STAFF, method: 'POST', body: { memberId: 'mem-1', date: '2026-12-06' } })
+  );
+  assert.equal(coRes.statusCode, 200);
+  assert.ok(parseBody(coRes).data.checkIn.checkedOutAt);
+
+  // Staff attendance: Trainer checks self in + out + listed
+  const stIn = await createStaffAttendance({ docClient: db, generateId: () => 'stchk-1' })(
+    staffEvent({ role: ROLES.TRAINER, method: 'POST', body: { staffId: 'st-1', date: '2026-12-06' } })
+  );
+  assert.equal(stIn.statusCode, 201);
+
+  const stOut = await createStaffAttendance({ docClient: db })(
+    staffEvent({ role: ROLES.TRAINER, method: 'POST', body: { staffId: 'st-1', date: '2026-12-06', action: 'CHECK_OUT' } })
+  );
+  assert.equal(stOut.statusCode, 200);
+  assert.ok(parseBody(stOut).data.checkIn.checkedOutAt);
+
+  const stList = await createStaffAttendance({ docClient: db })(
+    staffEvent({ role: ROLES.OWNER, method: 'GET', qs: { date: '2026-12-06' } })
+  );
+  assert.equal(stList.statusCode, 200);
+  assert.equal(parseBody(stList).data.count, 1);
+
+  // checkinMode enforcement: QR_ONLY blocks markAttendance; MANUAL_ONLY blocks scanQrCheckIn
+  store.set('GYM#gym-1|SETTINGS', { PK: 'GYM#gym-1', SK: 'SETTINGS', gymId: 'gym-1', checkinMode: CHECKIN_MODES.QR_ONLY });
+  const manualBlocked = await createMarkAttendance({ docClient: db })(
+    staffEvent({ role: ROLES.OWNER, method: 'POST', body: { memberId: 'mem-1' } })
+  );
+  assert.equal(manualBlocked.statusCode, 403);
+  assert.equal(parseBody(manualBlocked).code, 'CHECKIN_MODE_DISABLED');
+
+  store.set('GYM#gym-1|SETTINGS', { PK: 'GYM#gym-1', SK: 'SETTINGS', gymId: 'gym-1', checkinMode: CHECKIN_MODES.MANUAL_ONLY });
+  const { token } = await signMemberToken({ memberId: 'mem-1', gymId: 'gym-1', phone: '9876543210' });
+  const qrBlocked = await createScanQr({ docClient: db })({
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ code: 'valid-secret-123' }),
+  });
+  assert.equal(qrBlocked.statusCode, 403);
+  assert.equal(parseBody(qrBlocked).code, 'CHECKIN_MODE_DISABLED');
+});
+
+test('attendanceservice template.yaml is valid SAM structure with all 9 functions and 11 routes', () => {
   const tpl = readFileSync(join(ATT_DIR, 'template.yaml'), 'utf8');
   const globalsSection = tpl.split(/\r?\nResources:/)[0];
   assert.doesNotMatch(globalsSection, /^\s+Role:/m);
@@ -303,12 +422,12 @@ test('attendanceservice template.yaml is valid SAM structure with all 6 function
   const fnCount = [...tpl.matchAll(/Type:\s*AWS::Serverless::Function\b/g)].length;
   const roleCount = [...tpl.matchAll(/Role:\s*!GetAtt AttendanceLambdaRole\.Arn\b/g)].length;
   const routeCount = [...tpl.matchAll(/Type:\s*AWS::ApiGatewayV2::Route\b/g)].length;
-  assert.equal(fnCount, 6);
-  assert.equal(roleCount, 6);
-  assert.equal(routeCount, 7);
+  assert.equal(fnCount, 9);
+  assert.equal(roleCount, 9);
+  assert.equal(routeCount, 11);
 
   const handlers = [...tpl.matchAll(/Handler:\s*(attendanceservice\/functions\/[^\s]+)/g)];
-  assert.equal(handlers.length, 6);
+  assert.equal(handlers.length, 9);
   for (const [, handlerRef] of handlers) {
     const fileRel = handlerRef.replace(/^attendanceservice\//, '').replace(/\.handler$/, '.mjs');
     assert.ok(existsSync(join(ATT_DIR, fileRel)), `Missing handler file: ${fileRel}`);

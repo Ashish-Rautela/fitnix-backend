@@ -1,8 +1,9 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import {
   CHECKIN_METHODS,
+  CHECKIN_MODES,
   ENTITY_TYPES,
   STATUS,
 } from '../../../_shared/constants/roles.mjs';
@@ -14,16 +15,10 @@ import {
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import { withHandler } from '../../../_shared/middleware/auth.mjs';
+import { safeCodeMatch } from '../../../_shared/utils/attendance.mjs';
 import { getMemberAuthContext } from '../../../_shared/utils/memberAuth.mjs';
 import { AppError, created } from '../../../_shared/utils/response.mjs';
 import { parseJsonBody, validateNonEmptyString } from '../../../_shared/validation/common.mjs';
-
-function safeCodeMatch(input, expected) {
-  if (typeof input !== 'string' || typeof expected !== 'string') return false;
-  const a = Buffer.from(input);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 export function createHandler({ docClient, secretsClient, generateId = randomUUID } = {}) {
   return withHandler(async (event) => {
@@ -44,8 +39,9 @@ export function createHandler({ docClient, secretsClient, generateId = randomUUI
 
     let memberRes;
     let qrRes;
+    let settingsRes;
     try {
-      [memberRes, qrRes] = await Promise.all([
+      [memberRes, qrRes, settingsRes] = await Promise.all([
         db.send(
           new GetCommand({
             TableName: tableName,
@@ -58,9 +54,23 @@ export function createHandler({ docClient, secretsClient, generateId = randomUUI
             Key: keys.attendanceQr(memberAuth.gymId),
           })
         ),
+        db.send(
+          new GetCommand({
+            TableName: tableName,
+            Key: keys.gymSettings(memberAuth.gymId),
+          })
+        ),
       ]);
     } catch (err) {
       throw mapDynamoError(err);
+    }
+
+    if (settingsRes?.Item?.checkinMode === CHECKIN_MODES.MANUAL_ONLY) {
+      throw new AppError(
+        403,
+        ERROR_CODES.CHECKIN_MODE_DISABLED,
+        'QR check-in is disabled by gym settings (manual check-in only)'
+      );
     }
 
     const member = memberRes?.Item;
