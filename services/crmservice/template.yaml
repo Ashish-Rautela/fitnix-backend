@@ -1,0 +1,322 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fitnix CRM Service (Leads, Enquiries, Referrals, and Member Conversion)
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+  GymCoreTableName:
+    Type: String
+    Default: fitnix-dev-gym-core
+  FrontendOrigin:
+    Type: String
+    Default: https://app.example.com
+  IncludeLocalhost:
+    Type: String
+    AllowedValues:
+      - "true"
+      - "false"
+    Default: "true"
+
+Conditions:
+  AllowLocalhost: !Equals [!Ref IncludeLocalhost, "true"]
+
+Globals:
+  Function:
+    CodeUri: src/
+    Runtime: nodejs20.x
+    Architectures:
+      - arm64
+    MemorySize: 128
+    Timeout: 10
+    Environment:
+      Variables:
+        STAGE: !Ref Stage
+        GYM_CORE_TABLE: !Ref GymCoreTableName
+        COGNITO_CLIENT_ID:
+          Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+        CORS_ALLOWED_ORIGIN: !If
+          - AllowLocalhost
+          - !Sub "http://localhost:5173,${FrontendOrigin}"
+          - !Ref FrontendOrigin
+
+Resources:
+  CrmLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: CrmDynamoAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}/index/*
+
+  CrmCognitoAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      AuthorizerType: JWT
+      IdentitySource:
+        - "$request.header.Authorization"
+      Name: !Sub fitnix-crmservice-${Stage}-jwt
+      JwtConfiguration:
+        Issuer:
+          Fn::Sub:
+            - "https://cognito-idp.${AWS::Region}.amazonaws.com/${PoolId}"
+            - PoolId:
+                Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolId"
+        Audience:
+          - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+
+  CreateLeadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-crm-${Stage}-createLead
+      Handler: crmservice/functions/createLead/index.handler
+      Role: !GetAtt CrmLambdaRole.Arn
+
+  CreateLeadIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CreateLeadFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  CreateLeadRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/leads"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CrmCognitoAuthorizer
+      Target: !Sub "integrations/${CreateLeadIntegration}"
+
+  CreateLeadPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CreateLeadFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  ListLeadsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-crm-${Stage}-listLeads
+      Handler: crmservice/functions/listLeads/index.handler
+      Role: !GetAtt CrmLambdaRole.Arn
+
+  ListLeadsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ListLeadsFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  ListLeadsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/leads"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CrmCognitoAuthorizer
+      Target: !Sub "integrations/${ListLeadsIntegration}"
+
+  ListLeadsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ListLeadsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  GetLeadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-crm-${Stage}-getLead
+      Handler: crmservice/functions/getLead/index.handler
+      Role: !GetAtt CrmLambdaRole.Arn
+
+  GetLeadIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetLeadFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetLeadRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/leads/{leadId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CrmCognitoAuthorizer
+      Target: !Sub "integrations/${GetLeadIntegration}"
+
+  GetLeadPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetLeadFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  UpdateLeadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-crm-${Stage}-updateLead
+      Handler: crmservice/functions/updateLead/index.handler
+      Role: !GetAtt CrmLambdaRole.Arn
+
+  UpdateLeadIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${UpdateLeadFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  UpdateLeadRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "PATCH /gyms/{gymId}/leads/{leadId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CrmCognitoAuthorizer
+      Target: !Sub "integrations/${UpdateLeadIntegration}"
+
+  UpdateLeadPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref UpdateLeadFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  ConvertLeadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-crm-${Stage}-convertLead
+      Handler: crmservice/functions/convertLead/index.handler
+      Role: !GetAtt CrmLambdaRole.Arn
+
+  ConvertLeadIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ConvertLeadFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  ConvertLeadRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/leads/{leadId}/convert"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CrmCognitoAuthorizer
+      Target: !Sub "integrations/${ConvertLeadIntegration}"
+
+  ConvertLeadPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ConvertLeadFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  DeleteLeadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-crm-${Stage}-deleteLead
+      Handler: crmservice/functions/deleteLead/index.handler
+      Role: !GetAtt CrmLambdaRole.Arn
+
+  DeleteLeadIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${DeleteLeadFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  DeleteLeadRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "DELETE /gyms/{gymId}/leads/{leadId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CrmCognitoAuthorizer
+      Target: !Sub "integrations/${DeleteLeadIntegration}"
+
+  DeleteLeadPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DeleteLeadFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+Outputs:
+  CrmAuthorizerId:
+    Value: !Ref CrmCognitoAuthorizer

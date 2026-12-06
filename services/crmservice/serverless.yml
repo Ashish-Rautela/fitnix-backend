@@ -1,11 +1,54 @@
-# crmservice – serverless configuration
 service: fitnix-crmservice
+frameworkVersion: '3'
 
 provider:
   name: aws
   runtime: nodejs20.x
+  region: ${opt:region, env:AWS_REGION, 'ap-south-1'}
   stage: ${opt:stage, 'dev'}
   architecture: arm64
   memorySize: 128
+  timeout: 10
+  environment:
+    STAGE: ${self:provider.stage}
+    GYM_CORE_TABLE: ${env:GYM_CORE_TABLE, 'fitnix-${self:provider.stage}-gym-core'}
+    COGNITO_CLIENT_ID: ${env:COGNITO_CLIENT_ID, ''}
+    CORS_ALLOWED_ORIGIN: ${env:CORS_ALLOWED_ORIGIN, 'http://localhost:5173'}
 
-functions: {}
+functions:
+  createLead:
+    handler: functions/createLead/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/leads
+          method: post
+  listLeads:
+    handler: functions/listLeads/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/leads
+          method: get
+  getLead:
+    handler: functions/getLead/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/leads/{leadId}
+          method: get
+  updateLead:
+    handler: functions/updateLead/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/leads/{leadId}
+          method: patch
+  convertLead:
+    handler: functions/convertLead/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/leads/{leadId}/convert
+          method: post
+  deleteLead:
+    handler: functions/deleteLead/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/leads/{leadId}
+          method: delete

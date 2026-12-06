@@ -1,15 +1,20 @@
 # crmservice
 
-Leads, referrals and conversions.
-
-## Structure
-
-```
+## Layout
+Strictly function-oriented layout matching all Fitnix microservices:
+```text
 crmservice/
-├── functions/
 ├── package.json
 ├── serverless.yml
-└── README.md
+├── template.yaml
+├── README.md
+└── functions/
+    ├── createLead/index.mjs    # POST /gyms/{gymId}/leads
+    ├── listLeads/index.mjs     # GET /gyms/{gymId}/leads
+    ├── getLead/index.mjs       # GET /gyms/{gymId}/leads/{leadId}
+    ├── updateLead/index.mjs    # PATCH /gyms/{gymId}/leads/{leadId}
+    ├── convertLead/index.mjs   # POST /gyms/{gymId}/leads/{leadId}/convert
+    └── deleteLead/index.mjs    # DELETE /gyms/{gymId}/leads/{leadId}
 ```
 
-Each subdirectory under `functions/` contains one Lambda function with its own `index.mjs` entry point and optional supporting files. Shared utilities live in `../_shared/`.
+All endpoints require a Cognito JWT (`Authorization: Bearer <accessToken>`).
