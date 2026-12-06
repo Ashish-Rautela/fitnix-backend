@@ -384,7 +384,16 @@ jobs:
 
           failed=0
           for path in "/gyms/test" "/gyms/test/members" "/gyms/test/attendance" "/staff/invites" "/gyms/test/leads" "/gyms/test/analytics/dashboard" "/member/me"; do
-            code=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_API_URL}${path}")
+            code="000"
+            for attempt in 1 2 3 4 5 6 7 8; do
+              code=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_API_URL}${path}")
+              if [ "$code" != "404" ] && [ "$code" != "000" ]; then
+                break
+              fi
+              if [ "$attempt" -lt 8 ]; then
+                sleep 2
+              fi
+            done
             echo "GET ${AUTH_API_URL}${path} -> HTTP ${code}"
             if [ "$code" = "404" ] || [ "$code" = "000" ]; then
               echo "::error::Route ${path} returned HTTP ${code} after sync"
