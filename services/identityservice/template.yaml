@@ -25,12 +25,51 @@ Parameters:
   FrontendOrigin:
     Type: String
     Default: https://app.example.com
+  ExtraOrigin2:
+    Type: String
+    Default: NONE
+  ExtraOrigin3:
+    Type: String
+    Default: NONE
+  ExtraOrigin4:
+    Type: String
+    Default: NONE
+  ExtraOrigin5:
+    Type: String
+    Default: NONE
+  ExtraCorsOrigins:
+    Type: String
+    Default: NONE
   OAuthCallbackUrl:
     Type: String
     Default: https://app.example.com/auth/callback
+  OAuthCallbackUrl2:
+    Type: String
+    Default: NONE
+  OAuthCallbackUrl3:
+    Type: String
+    Default: NONE
+  OAuthCallbackUrl4:
+    Type: String
+    Default: NONE
+  OAuthCallbackUrl5:
+    Type: String
+    Default: NONE
   OAuthLogoutUrl:
     Type: String
     Default: https://app.example.com
+  OAuthLogoutUrl2:
+    Type: String
+    Default: NONE
+  OAuthLogoutUrl3:
+    Type: String
+    Default: NONE
+  OAuthLogoutUrl4:
+    Type: String
+    Default: NONE
+  OAuthLogoutUrl5:
+    Type: String
+    Default: NONE
   IncludeLocalhost:
     Type: String
     AllowedValues:
@@ -40,6 +79,19 @@ Parameters:
 
 Conditions:
   AllowLocalhost: !Equals [!Ref IncludeLocalhost, "true"]
+  HasExtraOrigin2: !And [!Not [!Equals [!Ref ExtraOrigin2, "NONE"]], !Not [!Equals [!Ref ExtraOrigin2, ""]]]
+  HasExtraOrigin3: !And [!Not [!Equals [!Ref ExtraOrigin3, "NONE"]], !Not [!Equals [!Ref ExtraOrigin3, ""]]]
+  HasExtraOrigin4: !And [!Not [!Equals [!Ref ExtraOrigin4, "NONE"]], !Not [!Equals [!Ref ExtraOrigin4, ""]]]
+  HasExtraOrigin5: !And [!Not [!Equals [!Ref ExtraOrigin5, "NONE"]], !Not [!Equals [!Ref ExtraOrigin5, ""]]]
+  HasExtraCorsOrigins: !And [!Not [!Equals [!Ref ExtraCorsOrigins, "NONE"]], !Not [!Equals [!Ref ExtraCorsOrigins, ""]]]
+  HasCallbackUrl2: !And [!Not [!Equals [!Ref OAuthCallbackUrl2, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl2, ""]]]
+  HasCallbackUrl3: !And [!Not [!Equals [!Ref OAuthCallbackUrl3, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl3, ""]]]
+  HasCallbackUrl4: !And [!Not [!Equals [!Ref OAuthCallbackUrl4, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl4, ""]]]
+  HasCallbackUrl5: !And [!Not [!Equals [!Ref OAuthCallbackUrl5, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl5, ""]]]
+  HasLogoutUrl2: !And [!Not [!Equals [!Ref OAuthLogoutUrl2, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl2, ""]]]
+  HasLogoutUrl3: !And [!Not [!Equals [!Ref OAuthLogoutUrl3, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl3, ""]]]
+  HasLogoutUrl4: !And [!Not [!Equals [!Ref OAuthLogoutUrl4, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl4, ""]]]
+  HasLogoutUrl5: !And [!Not [!Equals [!Ref OAuthLogoutUrl5, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl5, ""]]]
 
 Globals:
   Function:
@@ -58,8 +110,14 @@ Globals:
         COGNITO_CLIENT_ID: !Ref CognitoUserPoolClient
         CORS_ALLOWED_ORIGIN: !If
           - AllowLocalhost
-          - !Sub "http://localhost:5173,${FrontendOrigin}"
-          - !Ref FrontendOrigin
+          - !If
+            - HasExtraCorsOrigins
+            - !Sub "http://localhost:5173 ${FrontendOrigin} ${ExtraCorsOrigins}"
+            - !Sub "http://localhost:5173 ${FrontendOrigin}"
+          - !If
+            - HasExtraCorsOrigins
+            - !Sub "${FrontendOrigin} ${ExtraCorsOrigins}"
+            - !Ref FrontendOrigin
 
 Resources:
   IdentityLambdaRole:
@@ -94,6 +152,10 @@ Resources:
       CorsConfiguration:
         AllowOrigins:
           - !Ref FrontendOrigin
+          - !If [HasExtraOrigin2, !Ref ExtraOrigin2, !Ref "AWS::NoValue"]
+          - !If [HasExtraOrigin3, !Ref ExtraOrigin3, !Ref "AWS::NoValue"]
+          - !If [HasExtraOrigin4, !Ref ExtraOrigin4, !Ref "AWS::NoValue"]
+          - !If [HasExtraOrigin5, !Ref ExtraOrigin5, !Ref "AWS::NoValue"]
           - !If [AllowLocalhost, "http://localhost:5173", !Ref "AWS::NoValue"]
         AllowHeaders:
           - Content-Type
@@ -194,9 +256,17 @@ Resources:
         - profile
       CallbackURLs:
         - !Ref OAuthCallbackUrl
+        - !If [HasCallbackUrl2, !Ref OAuthCallbackUrl2, !Ref "AWS::NoValue"]
+        - !If [HasCallbackUrl3, !Ref OAuthCallbackUrl3, !Ref "AWS::NoValue"]
+        - !If [HasCallbackUrl4, !Ref OAuthCallbackUrl4, !Ref "AWS::NoValue"]
+        - !If [HasCallbackUrl5, !Ref OAuthCallbackUrl5, !Ref "AWS::NoValue"]
         - !If [AllowLocalhost, "http://localhost:5173/auth/callback", !Ref "AWS::NoValue"]
       LogoutURLs:
         - !Ref OAuthLogoutUrl
+        - !If [HasLogoutUrl2, !Ref OAuthLogoutUrl2, !Ref "AWS::NoValue"]
+        - !If [HasLogoutUrl3, !Ref OAuthLogoutUrl3, !Ref "AWS::NoValue"]
+        - !If [HasLogoutUrl4, !Ref OAuthLogoutUrl4, !Ref "AWS::NoValue"]
+        - !If [HasLogoutUrl5, !Ref OAuthLogoutUrl5, !Ref "AWS::NoValue"]
         - !If [AllowLocalhost, "http://localhost:5173", !Ref "AWS::NoValue"]
       ExplicitAuthFlows:
         - ALLOW_USER_PASSWORD_AUTH

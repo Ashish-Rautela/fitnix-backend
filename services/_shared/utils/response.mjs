@@ -15,9 +15,9 @@ export class AppError extends Error {
 export function resolveAllowedOrigin(requestOrigin) {
   const raw = process.env.CORS_ALLOWED_ORIGIN || '*';
   const allowed = raw
-    .split(',')
+    .split(/[\s,|]+/)
     .map((origin) => origin.trim())
-    .filter(Boolean);
+    .filter((origin) => origin && origin !== 'NONE');
 
   if (allowed.length === 0 || allowed.includes('*')) {
     return '*';
@@ -43,7 +43,7 @@ export function getCorsHeaders(requestOrigin) {
     'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
     'cache-control': 'no-store',
   };
-  if ((process.env.CORS_ALLOWED_ORIGIN || '').includes(',')) {
+  if ((process.env.CORS_ALLOWED_ORIGIN || '').split(/[\s,|]+/).filter((o) => o && o !== 'NONE').length > 1) {
     headers.vary = 'Origin';
   }
   return headers;

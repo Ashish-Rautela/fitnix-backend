@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ROLES, STATUS } from '../../services/_shared/constants/roles.mjs';
 import { authorizeGymAccess } from '../../services/_shared/middleware/auth.mjs';
+import { getCorsHeaders, resolveAllowedOrigin } from '../../services/_shared/utils/response.mjs';
 import { createHandler as createGetCurrentUser } from '../../services/identityservice/functions/getCurrentUser/index.mjs';
 import { createHandler as createCompleteOnboarding } from '../../services/identityservice/functions/completeOnboarding/index.mjs';
 import { createHandler as createGetUserGyms } from '../../services/identityservice/functions/getUserGyms/index.mjs';
@@ -331,4 +335,40 @@ test('POST /auth/gyms/switch and authorizeGymAccess enforce gym membership and r
       }),
     (err) => err.statusCode === 403 && err.code === 'FORBIDDEN'
   );
+});
+
+test('CORS helper supports multiple pipe/comma-separated origins while ignoring NONE sentinel', () => {
+  const prevOrigin = process.env.CORS_ALLOWED_ORIGIN;
+  process.env.CORS_ALLOWED_ORIGIN =
+    'http://localhost:5173,https://gymfitnix.in,https://fitnix-frontend.amplify.app|https://fitnix.ashishrautela.in,NONE';
+  try {
+    assert.equal(resolveAllowedOrigin('https://gymfitnix.in'), 'https://gymfitnix.in');
+    assert.equal(
+      resolveAllowedOrigin('https://fitnix.ashishrautela.in'),
+      'https://fitnix.ashishrautela.in'
+    );
+    assert.equal(
+      resolveAllowedOrigin('https://fitnix-frontend.amplify.app'),
+      'https://fitnix-frontend.amplify.app'
+    );
+    assert.equal(resolveAllowedOrigin('https://evil.example.com'), 'http://localhost:5173');
+    assert.equal(getCorsHeaders('https://gymfitnix.in').vary, 'Origin');
+  } finally {
+    if (prevOrigin === undefined) {
+      delete process.env.CORS_ALLOWED_ORIGIN;
+    } else {
+      process.env.CORS_ALLOWED_ORIGIN = prevOrigin;
+    }
+  }
+});
+
+test('identityservice template.yaml supports multiple frontend origins, OAuth callbacks, and logout URLs', () => {
+  const backendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const tpl = readFileSync(join(backendRoot, 'services', 'identityservice', 'template.yaml'), 'utf8');
+  const globalsSection = tpl.split(/\r?\nResources:/)[0];
+  assert.doesNotMatch(globalsSection, /^\s+Role:/m);
+  assert.match(tpl, /ExtraOrigin2:/);
+  assert.match(tpl, /OAuthCallbackUrl2:/);
+  assert.match(tpl, /OAuthLogoutUrl2:/);
+  assert.match(tpl, /HasExtraCorsOrigins:/);
 });

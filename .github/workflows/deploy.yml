@@ -83,20 +83,67 @@ jobs:
           echo "DEPLOY_STAGE=${STAGE}" >> "$GITHUB_ENV"
 
           if [ "${{ steps.changes.outputs.identityservice }}" = "true" ] || [ "${{ steps.changes.outputs.gymservice }}" = "true" ] || [ "${{ steps.changes.outputs.memberservice }}" = "true" ] || [ "${{ steps.changes.outputs.staffservice }}" = "true" ] || [ "${{ steps.changes.outputs.crmservice }}" = "true" ] || [ "${{ steps.changes.outputs.attendanceservice }}" = "true" ] || [ "${{ steps.changes.outputs.analyticsservice }}" = "true" ]; then
-            FRONTEND_ORIGIN="${{ secrets.CORS_ALLOWED_ORIGIN || vars.CORS_ALLOWED_ORIGIN }}"
-            FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://app.example.com}"
-            FRONTEND_ORIGIN="${FRONTEND_ORIGIN%/}"
+            RAW_CORS_ALLOWED_ORIGIN="${{ secrets.CORS_ALLOWED_ORIGIN || vars.CORS_ALLOWED_ORIGIN }}" \
+            RAW_OAUTH_CALLBACK_URL="${{ secrets.OAUTH_CALLBACK_URL || vars.OAUTH_CALLBACK_URL }}" \
+            RAW_OAUTH_LOGOUT_URL="${{ secrets.OAUTH_LOGOUT_URL || vars.OAUTH_LOGOUT_URL }}" \
+            DEPLOY_STAGE="${STAGE}" \
+            node - <<'EOF'
+              const { appendFileSync } = require('node:fs');
 
-            if [ "$STAGE" = "prod" ] || [ "$FRONTEND_ORIGIN" = "http://localhost:5173" ]; then
-              INCLUDE_LOCALHOST="false"
-            else
-              INCLUDE_LOCALHOST="true"
-            fi
+              const splitUrls = (raw) =>
+                [...new Set(
+                  String(raw || '')
+                    .split(/[\s,|]+/)
+                    .map((u) => u.trim().replace(/\/+$/, ''))
+                    .filter((u) => u && u !== 'NONE')
+                )];
 
-            {
-              echo "FRONTEND_ORIGIN=${FRONTEND_ORIGIN}"
-              echo "INCLUDE_LOCALHOST=${INCLUDE_LOCALHOST}"
-            } >> "$GITHUB_ENV"
+              const stage = process.env.DEPLOY_STAGE || 'dev';
+              const rawOrigins = splitUrls(process.env.RAW_CORS_ALLOWED_ORIGIN);
+              const nonLocalOrigins = rawOrigins.filter((u) => u !== 'http://localhost:5173');
+              const origins = (nonLocalOrigins.length > 0 ? nonLocalOrigins : rawOrigins).slice(0, 5);
+              if (origins.length === 0) origins.push('https://app.example.com');
+
+              const includeLocalhost =
+                stage === 'prod' || (origins.length === 1 && origins[0] === 'http://localhost:5173')
+                  ? 'false'
+                  : 'true';
+
+              const rawCallbacks = splitUrls(process.env.RAW_OAUTH_CALLBACK_URL)
+                .filter((u) => u !== 'http://localhost:5173/auth/callback');
+              const callbacks = [...new Set([
+                ...rawCallbacks,
+                ...origins.map((o) => `${o}/auth/callback`),
+              ])].slice(0, 5);
+
+              const rawLogouts = splitUrls(process.env.RAW_OAUTH_LOGOUT_URL)
+                .filter((u) => u !== 'http://localhost:5173');
+              const logouts = [...new Set([
+                ...rawLogouts,
+                ...origins,
+              ])].slice(0, 5);
+
+              const lines = [
+                `FRONTEND_ORIGIN=${origins[0]}`,
+                `EXTRA_ORIGIN_2=${origins[1] || 'NONE'}`,
+                `EXTRA_ORIGIN_3=${origins[2] || 'NONE'}`,
+                `EXTRA_ORIGIN_4=${origins[3] || 'NONE'}`,
+                `EXTRA_ORIGIN_5=${origins[4] || 'NONE'}`,
+                `EXTRA_CORS_ORIGINS=${origins.slice(1).join('|') || 'NONE'}`,
+                `INCLUDE_LOCALHOST=${includeLocalhost}`,
+                `CALLBACK_URL=${callbacks[0]}`,
+                `CALLBACK_URL_2=${callbacks[1] || 'NONE'}`,
+                `CALLBACK_URL_3=${callbacks[2] || 'NONE'}`,
+                `CALLBACK_URL_4=${callbacks[3] || 'NONE'}`,
+                `CALLBACK_URL_5=${callbacks[4] || 'NONE'}`,
+                `LOGOUT_URL=${logouts[0]}`,
+                `LOGOUT_URL_2=${logouts[1] || 'NONE'}`,
+                `LOGOUT_URL_3=${logouts[2] || 'NONE'}`,
+                `LOGOUT_URL_4=${logouts[3] || 'NONE'}`,
+                `LOGOUT_URL_5=${logouts[4] || 'NONE'}`,
+              ];
+              appendFileSync(process.env.GITHUB_ENV, `${lines.join('\n')}\n`);
+            EOF
           fi
 
           if [ "${{ steps.changes.outputs.identityservice }}" = "true" ]; then
@@ -111,18 +158,10 @@ jobs:
             GOOGLE_SECRET="${{ secrets.GOOGLE_CLIENT_SECRET }}"
             GOOGLE_SECRET="${GOOGLE_SECRET:-REPLACE_WITH_GOOGLE_CLIENT_SECRET}"
 
-            CALLBACK_URL="${{ secrets.OAUTH_CALLBACK_URL || vars.OAUTH_CALLBACK_URL }}"
-            CALLBACK_URL="${CALLBACK_URL:-${FRONTEND_ORIGIN}/auth/callback}"
-
-            LOGOUT_URL="${{ secrets.OAUTH_LOGOUT_URL || vars.OAUTH_LOGOUT_URL }}"
-            LOGOUT_URL="${LOGOUT_URL:-${FRONTEND_ORIGIN}}"
-
             {
               echo "COGNITO_DOMAIN_PREFIX=${DOMAIN_PREFIX}"
               echo "GOOGLE_ID=${GOOGLE_ID}"
               echo "GOOGLE_SECRET=${GOOGLE_SECRET}"
-              echo "CALLBACK_URL=${CALLBACK_URL}"
-              echo "LOGOUT_URL=${LOGOUT_URL}"
             } >> "$GITHUB_ENV"
           fi
 
@@ -161,8 +200,21 @@ jobs:
               "GoogleClientId=${GOOGLE_ID}" \
               "GoogleClientSecret=${GOOGLE_SECRET}" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "ExtraOrigin2=${EXTRA_ORIGIN_2}" \
+              "ExtraOrigin3=${EXTRA_ORIGIN_3}" \
+              "ExtraOrigin4=${EXTRA_ORIGIN_4}" \
+              "ExtraOrigin5=${EXTRA_ORIGIN_5}" \
+              "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "OAuthCallbackUrl=${CALLBACK_URL}" \
+              "OAuthCallbackUrl2=${CALLBACK_URL_2}" \
+              "OAuthCallbackUrl3=${CALLBACK_URL_3}" \
+              "OAuthCallbackUrl4=${CALLBACK_URL_4}" \
+              "OAuthCallbackUrl5=${CALLBACK_URL_5}" \
               "OAuthLogoutUrl=${LOGOUT_URL}" \
+              "OAuthLogoutUrl2=${LOGOUT_URL_2}" \
+              "OAuthLogoutUrl3=${LOGOUT_URL_3}" \
+              "OAuthLogoutUrl4=${LOGOUT_URL_4}" \
+              "OAuthLogoutUrl5=${LOGOUT_URL_5}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
@@ -201,6 +253,7 @@ jobs:
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
@@ -223,6 +276,7 @@ jobs:
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
@@ -245,6 +299,7 @@ jobs:
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
@@ -267,6 +322,7 @@ jobs:
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
@@ -289,6 +345,7 @@ jobs:
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
@@ -311,6 +368,7 @@ jobs:
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset

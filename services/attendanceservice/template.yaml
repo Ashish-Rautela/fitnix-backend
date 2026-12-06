@@ -12,6 +12,9 @@ Parameters:
   FrontendOrigin:
     Type: String
     Default: https://app.example.com
+  ExtraCorsOrigins:
+    Type: String
+    Default: NONE
   IncludeLocalhost:
     Type: String
     AllowedValues:
@@ -21,6 +24,7 @@ Parameters:
 
 Conditions:
   AllowLocalhost: !Equals [!Ref IncludeLocalhost, "true"]
+  HasExtraCorsOrigins: !And [!Not [!Equals [!Ref ExtraCorsOrigins, "NONE"]], !Not [!Equals [!Ref ExtraCorsOrigins, ""]]]
 
 Globals:
   Function:
@@ -40,8 +44,14 @@ Globals:
           Fn::ImportValue: !Sub "fitnix-memberservice-${Stage}-MemberJwtSecretArn"
         CORS_ALLOWED_ORIGIN: !If
           - AllowLocalhost
-          - !Sub "http://localhost:5173,${FrontendOrigin}"
-          - !Ref FrontendOrigin
+          - !If
+            - HasExtraCorsOrigins
+            - !Sub "http://localhost:5173,${FrontendOrigin},${ExtraCorsOrigins}"
+            - !Sub "http://localhost:5173,${FrontendOrigin}"
+          - !If
+            - HasExtraCorsOrigins
+            - !Sub "${FrontendOrigin},${ExtraCorsOrigins}"
+            - !Ref FrontendOrigin
 
 Resources:
   AttendanceLambdaRole:
