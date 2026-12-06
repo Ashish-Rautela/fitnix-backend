@@ -1,11 +1,57 @@
-# staffservice – serverless configuration
 service: fitnix-staffservice
+frameworkVersion: '3'
 
 provider:
   name: aws
   runtime: nodejs20.x
+  region: ${opt:region, env:AWS_REGION, 'ap-south-1'}
   stage: ${opt:stage, 'dev'}
   architecture: arm64
   memorySize: 128
+  timeout: 10
+  environment:
+    STAGE: ${self:provider.stage}
+    GYM_CORE_TABLE: ${env:GYM_CORE_TABLE, 'fitnix-${self:provider.stage}-gym-core'}
+    COGNITO_CLIENT_ID: ${env:COGNITO_CLIENT_ID, ''}
+    CORS_ALLOWED_ORIGIN: ${env:CORS_ALLOWED_ORIGIN, 'http://localhost:5173'}
 
-functions: {}
+functions:
+  createStaff:
+    handler: functions/createStaff/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/staff
+          method: post
+  listStaff:
+    handler: functions/listStaff/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/staff
+          method: get
+  getStaff:
+    handler: functions/getStaff/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/staff/{staffId}
+          method: get
+  updateStaff:
+    handler: functions/updateStaff/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/staff/{staffId}
+          method: patch
+  deleteStaff:
+    handler: functions/deleteStaff/index.handler
+    events:
+      - httpApi:
+          path: /gyms/{gymId}/staff/{staffId}
+          method: delete
+  manageStaffInvites:
+    handler: functions/manageStaffInvites/index.handler
+    events:
+      - httpApi:
+          path: /staff/invites
+          method: get
+      - httpApi:
+          path: /staff/invites/{gymId}/accept
+          method: post
