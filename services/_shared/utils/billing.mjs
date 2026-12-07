@@ -1,4 +1,4 @@
-import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../constants/errors.mjs';
 import {
   ENTITY_TYPES,
@@ -8,6 +8,7 @@ import {
 } from '../constants/roles.mjs';
 import {
   formatSaasPayment,
+  formatSaasPlan,
   formatSaasSubscription,
   keys,
   mapDynamoError,
@@ -20,53 +21,184 @@ export const BASIC_PLAN_AMOUNT_PAISE = 49900;
 export const BASIC_PLAN_PERIOD_DAYS = 30;
 
 /**
- * Authoritative Fitnix SaaS catalog. Prices are never read from client input.
- * Premium intentionally omits all price fields while Coming Soon.
+ * Default seed records written once (attribute_not_exists) to PlansTable.
+ * Owners can edit priceInr directly in DynamoDB PlansTable (e.g., to 1 for live INR 1 testing)
+ * without redeploying; Premium omits price fields strictly while Coming Soon.
  */
-export const BILLING_PLANS = Object.freeze({
+export const DEFAULT_PLAN_SEEDS = Object.freeze({
   BASIC: Object.freeze({
     planCode: SAAS_PLANS.BASIC,
     name: 'Basic',
     tagline: 'Everything your gym needs to operate digitally in one workspace',
     priceInr: BASIC_PLAN_PRICE_INR,
-    amountPaise: BASIC_PLAN_AMOUNT_PAISE,
     currency: 'INR',
     billingPeriodDays: BASIC_PLAN_PERIOD_DAYS,
     intervalLabel: 'month',
     purchasable: true,
     comingSoon: false,
     badge: 'Most Popular',
-    features: Object.freeze([
+    displayOrder: 1,
+    features: [
       'Unlimited members, plans & renewal tracking',
       'Permanent gym QR check-in & manual attendance',
       'Staff directory, invites & attendance tracking',
       'CRM leads pipeline & 1-click member conversion',
       'Business analytics dashboard & member fee ledger',
-    ]),
+    ],
   }),
   PREMIUM: Object.freeze({
     planCode: SAAS_PLANS.PREMIUM,
     name: 'Premium',
     tagline: 'Automated WhatsApp messaging, branded mobile apps & growth automation',
-    priceInr: null,
-    amountPaise: null,
-    currency: null,
-    billingPeriodDays: null,
-    intervalLabel: null,
-    purchasable: false,
     comingSoon: true,
+    purchasable: false,
     badge: 'Coming Soon',
-    features: Object.freeze([
+    displayOrder: 2,
+    features: [
       'WhatsApp Automation (expiry alerts, dues & digital receipts)',
       'Dedicated Android & iOS Mobile Apps for owners & members',
       'Automated Lead Follow-ups & Smart Retention Campaigns',
       'Priority Onboarding & Dedicated Growth Support',
-    ]),
+    ],
   }),
+});
+
+export const BILLING_PLANS = Object.freeze({
+  BASIC: Object.freeze(formatSaasPlan(DEFAULT_PLAN_SEEDS.BASIC)),
+  PREMIUM: Object.freeze(formatSaasPlan(DEFAULT_PLAN_SEEDS.PREMIUM)),
 });
 
 export function getPublicPlanCatalog() {
   return [BILLING_PLANS.BASIC, BILLING_PLANS.PREMIUM];
+}
+
+/**
+ * Idempotently seeds missing default plans into DynamoDB PlansTable using attribute_not_exists
+ * so manual price edits (e.g. lowering Basic to Rs. 1 for testing) are never overwritten.
+ */
+export async function seedMissingPlans({
+  docClient,
+  plansTableName,
+  onlyCodes = null,
+  now = new Date(),
+}) {
+  if (!plansTableName) return [];
+  const nowIso = now.toISOString();
+  const targets = onlyCodes
+    ? onlyCodes.map((c) => DEFAULT_PLAN_SEEDS[c]).filter(Boolean)
+    : Object.values(DEFAULT_PLAN_SEEDS);
+
+  const seeded = [];
+  for (const seed of targets) {
+    const item = {
+      ...seed,
+      features: [...seed.features],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    try {
+      await docClient.send(
+        new PutCommand({
+          TableName: plansTableName,
+          Item: item,
+          ConditionExpression: 'attribute_not_exists(planCode)',
+        })
+      );
+      seeded.push(item);
+    } catch (err) {
+      if (err?.name !== 'ConditionalCheckFailedException') {
+        throw mapDynamoError(err);
+      }
+    }
+  }
+  return seeded;
+}
+
+/**
+ * Fetches all active SaaS plans from DynamoDB PlansTable, auto-seeding defaults if missing.
+ */
+export async function getPlansCatalog({ docClient, plansTableName, now = new Date() } = {}) {
+  if (!plansTableName) {
+    return getPublicPlanCatalog();
+  }
+
+  let res;
+  try {
+    res = await docClient.send(new ScanCommand({ TableName: plansTableName }));
+  } catch (err) {
+    throw mapDynamoError(err);
+  }
+
+  let rawItems = (res?.Items || []).filter((item) => item && item.status !== 'ARCHIVED');
+  const existingCodes = new Set(rawItems.map((i) => i.planCode));
+  const missingDefaults = Object.keys(DEFAULT_PLAN_SEEDS).filter((c) => !existingCodes.has(c));
+
+  if (missingDefaults.length > 0) {
+    await seedMissingPlans({ docClient, plansTableName, onlyCodes: missingDefaults, now });
+    try {
+      const refetch = await docClient.send(new ScanCommand({ TableName: plansTableName }));
+      rawItems = (refetch?.Items || []).filter((item) => item && item.status !== 'ARCHIVED');
+    } catch (err) {
+      throw mapDynamoError(err);
+    }
+  }
+
+  return rawItems
+    .map(formatSaasPlan)
+    .filter(Boolean)
+    .sort((a, b) => a.displayOrder - b.displayOrder || a.planCode.localeCompare(b.planCode));
+}
+
+/**
+ * Fetches one authoritative plan definition directly from DynamoDB PlansTable.
+ */
+export async function getSaasPlanByCode({ docClient, plansTableName, planCode, now = new Date() }) {
+  const code = String(planCode || '').trim().toUpperCase();
+  if (!code) {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'planCode is required');
+  }
+
+  if (!plansTableName) {
+    const fallback = BILLING_PLANS[code];
+    if (!fallback) {
+      throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'Unsupported subscription planCode');
+    }
+    return fallback;
+  }
+
+  let res;
+  try {
+    res = await docClient.send(
+      new GetCommand({
+        TableName: plansTableName,
+        Key: keys.saasPlan(code),
+      })
+    );
+  } catch (err) {
+    throw mapDynamoError(err);
+  }
+
+  let item = res?.Item;
+  if (!item && DEFAULT_PLAN_SEEDS[code]) {
+    await seedMissingPlans({ docClient, plansTableName, onlyCodes: [code], now });
+    try {
+      const refetch = await docClient.send(
+        new GetCommand({
+          TableName: plansTableName,
+          Key: keys.saasPlan(code),
+        })
+      );
+      item = refetch?.Item;
+    } catch (err) {
+      throw mapDynamoError(err);
+    }
+  }
+
+  if (!item || item.status === 'ARCHIVED') {
+    throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'Unsupported subscription planCode');
+  }
+
+  return formatSaasPlan(item);
 }
 
 export function addDaysToIso(isoString, days) {
@@ -138,15 +270,15 @@ export async function findCheckoutByRazorpayEntity(db, saasTableName, razorpayEn
 }
 
 /**
- * Executes a single ACID DynamoDB transaction activating/extending a gym's Basic plan,
- * writing the payment claim lock, recording the immutable SaaS ledger entry, updating the
- * checkout intent, and optionally completing the idempotency & webhook dedup records.
+ * Executes a single ACID DynamoDB transaction activating/extending a gym's plan,
+ * using the exact authoritative amount/currency locked on checkoutIntent or planRecord.
  */
 export async function commitRazorpayPaymentTransaction({
   docClient,
   saasTableName,
   gymId,
   checkoutIntent = null,
+  planRecord = null,
   paymentEntity,
   subscriptionEntity = null,
   paidByUserId = null,
@@ -169,6 +301,28 @@ export async function commitRazorpayPaymentTransaction({
   }
 
   const existingSub = existingSubRes?.Item || null;
+  const planCode =
+    checkoutIntent?.planCode || planRecord?.planCode || existingSub?.planCode || SAAS_PLANS.BASIC;
+  const planName =
+    checkoutIntent?.planName || planRecord?.name || existingSub?.planName || BILLING_PLANS.BASIC.name;
+  const currency =
+    checkoutIntent?.currency || planRecord?.currency || existingSub?.currency || 'INR';
+  const expectedAmountPaise = Number(
+    checkoutIntent?.amountPaise ??
+      planRecord?.amountPaise ??
+      existingSub?.amountPaise ??
+      BASIC_PLAN_AMOUNT_PAISE
+  );
+  const expectedPriceInr = Number(
+    checkoutIntent?.amountInr ??
+      planRecord?.priceInr ??
+      existingSub?.amountInr ??
+      expectedAmountPaise / 100
+  );
+  const periodDays = Number(
+    checkoutIntent?.billingPeriodDays ?? planRecord?.billingPeriodDays ?? BASIC_PLAN_PERIOD_DAYS
+  );
+
   if (existingClaimRes?.Item) {
     const currentFormattedSub = formatSaasSubscription(existingSub, now);
     const snapshot = {
@@ -177,9 +331,9 @@ export async function commitRazorpayPaymentTransaction({
       payment: existingSub?.lastPaymentSnapshot || {
         paymentId: paymentEntity.id,
         gymId,
-        planCode: SAAS_PLANS.BASIC,
-        amount: BASIC_PLAN_PRICE_INR,
-        currency: 'INR',
+        planCode,
+        amount: expectedPriceInr,
+        currency,
         status: PAYMENT_STATUS.CAPTURED,
       },
     };
@@ -211,7 +365,7 @@ export async function commitRazorpayPaymentTransaction({
 
   const { periodStart, periodEnd } = computeSubscriptionPeriod({
     existingSubscription: existingSub,
-    periodDays: BASIC_PLAN_PERIOD_DAYS,
+    periodDays,
     subscriptionEntity,
     now,
   });
@@ -236,11 +390,11 @@ export async function commitRazorpayPaymentTransaction({
     paymentId: paymentEntity.id,
     gymId,
     checkoutId: checkoutIntent?.checkoutId ?? null,
-    planCode: SAAS_PLANS.BASIC,
-    planName: BILLING_PLANS.BASIC.name,
-    amount: BASIC_PLAN_PRICE_INR,
-    amountPaise: BASIC_PLAN_AMOUNT_PAISE,
-    currency: 'INR',
+    planCode,
+    planName,
+    amount: expectedPriceInr,
+    amountPaise: expectedAmountPaise,
+    currency,
     billingMode,
     method: paymentEntity.method ? String(paymentEntity.method).toUpperCase() : 'RAZORPAY',
     status: PAYMENT_STATUS.CAPTURED,
@@ -260,15 +414,15 @@ export async function commitRazorpayPaymentTransaction({
     ...keys.saasSubscription(gymId),
     entityType: ENTITY_TYPES.SAAS_SUBSCRIPTION,
     gymId,
-    planCode: SAAS_PLANS.BASIC,
-    planName: BILLING_PLANS.BASIC.name,
+    planCode,
+    planName,
     status: SAAS_SUBSCRIPTION_STATUS.ACTIVE,
     currentPeriodStart: periodStart,
     currentPeriodEnd: periodEnd,
     billingMode,
-    amountInr: BASIC_PLAN_PRICE_INR,
-    amountPaise: BASIC_PLAN_AMOUNT_PAISE,
-    currency: 'INR',
+    amountInr: expectedPriceInr,
+    amountPaise: expectedAmountPaise,
+    currency,
     autoRenew: billingMode === 'SUBSCRIPTION',
     cancelAtPeriodEnd: false,
     razorpaySubscriptionId,
@@ -298,8 +452,8 @@ export async function commitRazorpayPaymentTransaction({
           gymId,
           paymentId: paymentEntity.id,
           checkoutId: checkoutIntent?.checkoutId ?? null,
-          amountPaise: BASIC_PLAN_AMOUNT_PAISE,
-          currency: 'INR',
+          amountPaise: expectedAmountPaise,
+          currency,
           committedAt: nowIso,
         },
         ConditionExpression: 'attribute_not_exists(PK)',
@@ -374,7 +528,7 @@ export async function commitRazorpayPaymentTransaction({
         requestHash: idempotencyLock.requestHash,
         statusCode: 200,
         data: resultPayload,
-        message: 'Fitnix Basic subscription activated successfully',
+        message: 'Fitnix subscription activated successfully',
         nowIso,
       })
     );

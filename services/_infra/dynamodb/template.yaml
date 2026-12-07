@@ -11,10 +11,14 @@ Parameters:
   SaaSBillingTableName:
     Type: String
     Default: ""
+  PlansTableName:
+    Type: String
+    Default: ""
 
 Conditions:
   HasCustomGymCoreTable: !Not [!Equals [!Ref GymCoreTableName, ""]]
   HasCustomSaaSBillingTable: !Not [!Equals [!Ref SaaSBillingTableName, ""]]
+  HasCustomPlansTable: !Not [!Equals [!Ref PlansTableName, ""]]
 
 Resources:
   GymCoreTable:
@@ -48,6 +52,23 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  PlansTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !If
+        - HasCustomPlansTable
+        - !Ref PlansTableName
+        - !Sub fitnix-${Stage}-plans
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: planCode
+          AttributeType: S
+      KeySchema:
+        - AttributeName: planCode
+          KeyType: HASH
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
 
@@ -85,6 +106,23 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
 
+  PlansTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !If
+        - HasCustomPlansTable
+        - !Ref PlansTableName
+        - !Sub fitnix-${Stage}-plans
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: planCode
+          AttributeType: S
+      KeySchema:
+        - AttributeName: planCode
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
 Outputs:
   GymCoreTableName:
     Value: !Ref GymCoreTable
@@ -102,3 +140,11 @@ Outputs:
     Value: !GetAtt SaaSBillingTable.Arn
     Export:
       Name: !Sub fitnix-infra-dynamodb-${Stage}-SaaSBillingTableArn
+  PlansTableName:
+    Value: !Ref PlansTable
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-PlansTableName
+  PlansTableArn:
+    Value: !GetAtt PlansTable.Arn
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-PlansTableArn

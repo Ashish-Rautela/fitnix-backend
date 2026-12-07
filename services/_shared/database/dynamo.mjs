@@ -46,6 +46,18 @@ export function getSaaSBillingTableName() {
   return tableName;
 }
 
+export function getPlansTableName() {
+  const tableName = process.env.PLANS_TABLE;
+  if (!tableName) {
+    throw new AppError(
+      500,
+      ERROR_CODES.CONFIGURATION_ERROR,
+      'PLANS_TABLE environment variable is not configured'
+    );
+  }
+  return tableName;
+}
+
 export const keys = {
   userProfile: (userId) => ({ PK: `USER#${userId}`, SK: 'PROFILE' }),
   userGym: (userId, gymId) => ({ PK: `USER#${userId}`, SK: `GYM#${gymId}` }),
@@ -93,6 +105,9 @@ export const keys = {
   razorpayWebhookEvent: (eventId) => ({
     PK: 'WEBHOOK#RAZORPAY',
     SK: `EVENT#${eventId}`,
+  }),
+  saasPlan: (planCode) => ({
+    planCode: String(planCode || '').trim().toUpperCase(),
   }),
 };
 
@@ -396,6 +411,37 @@ export function formatMemberPayment(item) {
     voidedBy: item.voidedBy ?? null,
     voidReason: item.voidReason ?? null,
     createdAt: item.createdAt ?? null,
+  };
+}
+
+/**
+ * Formats a SaaS plan item from the dedicated plans table.
+ * Coming Soon / non-purchasable plans strictly omit price fields.
+ */
+export function formatSaasPlan(item) {
+  if (!item) return null;
+  const comingSoon = Boolean(item.comingSoon);
+  const purchasable = !comingSoon && item.purchasable !== false;
+  const numericPrice = Number(item.priceInr);
+  const hasValidPrice = purchasable && Number.isFinite(numericPrice) && numericPrice >= 1;
+  const priceInr = hasValidPrice ? Number(numericPrice.toFixed(2)) : null;
+
+  return {
+    planCode: item.planCode,
+    name: item.name || item.planCode,
+    tagline: item.tagline ?? '',
+    priceInr,
+    amountPaise: hasValidPrice ? Math.round(priceInr * 100) : null,
+    currency: purchasable ? item.currency || 'INR' : null,
+    billingPeriodDays: purchasable ? Number(item.billingPeriodDays) || 30 : null,
+    intervalLabel: purchasable ? item.intervalLabel || 'month' : null,
+    purchasable,
+    comingSoon,
+    badge: item.badge ?? (comingSoon ? 'Coming Soon' : null),
+    razorpayPlanId: purchasable && item.razorpayPlanId ? String(item.razorpayPlanId).trim() : null,
+    displayOrder: Number.isFinite(Number(item.displayOrder)) ? Number(item.displayOrder) : 99,
+    features: Array.isArray(item.features) ? item.features : [],
+    updatedAt: item.updatedAt ?? null,
   };
 }
 

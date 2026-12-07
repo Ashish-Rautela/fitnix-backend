@@ -218,14 +218,17 @@ export function createHandler({
         throw new AppError(400, ERROR_CODES.PAYMENT_GATEWAY_ERROR, 'Unable to confirm payment details');
       }
 
+      const expectedAmountPaise = Number(checkoutIntent.amountPaise || BASIC_PLAN_AMOUNT_PAISE);
+      const expectedCurrency = String(checkoutIntent.currency || 'INR').toUpperCase();
+
       if (
-        Number(paymentEntity.amount) !== BASIC_PLAN_AMOUNT_PAISE ||
-        String(paymentEntity.currency || '').toUpperCase() !== 'INR'
+        Number(paymentEntity.amount) !== expectedAmountPaise ||
+        String(paymentEntity.currency || '').toUpperCase() !== expectedCurrency
       ) {
         throw new AppError(
           400,
           ERROR_CODES.PAYMENT_GATEWAY_ERROR,
-          'Captured payment amount or currency does not match Rs. 499 INR Basic plan'
+          `Captured payment amount or currency does not match checkout total (${expectedAmountPaise / 100} ${expectedCurrency})`
         );
       }
 
@@ -243,8 +246,8 @@ export function createHandler({
 
       if (paymentEntity.status === 'authorized') {
         paymentEntity = await razorpay.capturePayment(razorpayPaymentId, {
-          amountPaise: BASIC_PLAN_AMOUNT_PAISE,
-          currency: 'INR',
+          amountPaise: expectedAmountPaise,
+          currency: expectedCurrency,
         });
       }
 

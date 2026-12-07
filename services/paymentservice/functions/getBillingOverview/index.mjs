@@ -5,6 +5,7 @@ import {
   formatSaasSubscription,
   getDocClient,
   getGymCoreTableName,
+  getPlansTableName,
   getSaaSBillingTableName,
   keys,
   mapDynamoError,
@@ -14,7 +15,7 @@ import {
   getAuthContext,
   withHandler,
 } from '../../../_shared/middleware/auth.mjs';
-import { getPublicPlanCatalog } from '../../../_shared/utils/billing.mjs';
+import { getPlansCatalog } from '../../../_shared/utils/billing.mjs';
 import { getRazorpayConfig } from '../../../_shared/utils/razorpay.mjs';
 import { ok } from '../../../_shared/utils/response.mjs';
 import { getPathParam } from '../../../_shared/validation/common.mjs';
@@ -26,6 +27,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
     const db = docClient || getDocClient();
     const coreTableName = getGymCoreTableName();
     const saasTableName = getSaaSBillingTableName();
+    const plansTableName = getPlansTableName();
 
     const access = await authorizeGymAccess({
       docClient: db,
@@ -38,8 +40,9 @@ export function createHandler({ docClient, secretsClient } = {}) {
 
     let subRes;
     let paymentsRes;
+    let catalog;
     try {
-      [subRes, paymentsRes] = await Promise.all([
+      [subRes, paymentsRes, catalog] = await Promise.all([
         db.send(
           new GetCommand({
             TableName: saasTableName,
@@ -58,6 +61,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
             Limit: 25,
           })
         ),
+        getPlansCatalog({ docClient: db, plansTableName }),
       ]);
     } catch (err) {
       throw mapDynamoError(err);
@@ -68,11 +72,17 @@ export function createHandler({ docClient, secretsClient } = {}) {
     try {
       const config = await getRazorpayConfig({ secretsClient });
       gatewayConfigured = true;
-      checkoutMode = config.basicPlanId ? 'SUBSCRIPTION' : 'ORDER';
+      const basicPlan = catalog.find((p) => p.planCode === 'BASIC');
+      const usesSub = Boolean(
+        basicPlan?.razorpayPlanId ||
+          (config.basicPlanId && basicPlan?.priceInr === 499)
+      );
+      checkoutMode = usesSub ? 'SUBSCRIPTION' : 'ORDER';
     } catch {
       gatewayConfigured = false;
     }
 
+    const plans = catalog.map(({ razorpayPlanId, ...publicFields }) => publicFields);
     const payments = (paymentsRes?.Items || [])
       .filter((item) => item.entityType === ENTITY_TYPES.SAAS_PAYMENT)
       .map(formatSaasPayment);
@@ -83,7 +93,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
       canManageBilling: access.role === ROLES.OWNER || access.role === ROLES.ADMIN,
       gatewayConfigured,
       checkoutMode,
-      plans: getPublicPlanCatalog(),
+      plans,
       subscription: formatSaasSubscription(subRes?.Item),
       payments,
     });

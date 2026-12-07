@@ -123,6 +123,8 @@ jobs:
             echo "DynamoDB stack already exists and has no changes — skipping."
           fi
 
+          PLANS_TABLE="fitnix-${DEPLOY_STAGE}-plans" node scripts/seed-plans.mjs
+
       - name: Stage and validate Auth Service CloudFormation bundle
         if: steps.changes.outputs.identityservice == 'true'
         run: |
@@ -346,6 +348,7 @@ jobs:
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
               "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
+              "PlansTableName=fitnix-${DEPLOY_STAGE}-plans" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
@@ -422,7 +425,7 @@ jobs:
           fi
 
           failed=0
-          for path in "/gyms/test" "/gyms/test/members" "/gyms/test/attendance" "/staff/invites" "/gyms/test/leads" "/gyms/test/analytics/dashboard" "/gyms/test/billing" "/gyms/test/member-payments" "/member/me"; do
+          for path in "/billing/plans" "/gyms/test" "/gyms/test/members" "/gyms/test/attendance" "/staff/invites" "/gyms/test/leads" "/gyms/test/analytics/dashboard" "/gyms/test/billing" "/gyms/test/member-payments" "/member/me"; do
             code="000"
             for attempt in 1 2 3 4 5 6 7 8; do
               code=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_API_URL}${path}")

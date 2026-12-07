@@ -12,6 +12,9 @@ Parameters:
   SaaSBillingTableName:
     Type: String
     Default: fitnix-dev-saas-billing
+  PlansTableName:
+    Type: String
+    Default: fitnix-dev-plans
   FrontendOrigin:
     Type: String
     Default: https://app.example.com
@@ -56,6 +59,7 @@ Globals:
         STAGE: !Ref Stage
         GYM_CORE_TABLE: !Ref GymCoreTableName
         SAAS_BILLING_TABLE: !Ref SaaSBillingTableName
+        PLANS_TABLE: !Ref PlansTableName
         COGNITO_CLIENT_ID:
           Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
         RAZORPAY_SECRET_ARN: !Ref RazorpayConfigSecret
@@ -122,6 +126,13 @@ Resources:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}/index/*
               - Effect: Allow
                 Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:Scan
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${PlansTableName}
+              - Effect: Allow
+                Action:
                   - secretsmanager:GetSecretValue
                 Resource: !Ref RazorpayConfigSecret
 
@@ -144,6 +155,42 @@ Resources:
           - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
 
   # --- Fitnix SaaS Billing (Razorpay Basic Rs. 499 & Premium Coming Soon) ---
+
+  GetPublicPlansFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-payment-${Stage}-getPublicPlans
+      Handler: paymentservice/functions/getPublicPlans/index.handler
+      Role: !GetAtt PaymentLambdaRole.Arn
+
+  GetPublicPlansIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetPublicPlansFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetPublicPlansRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /billing/plans"
+      Target: !Sub "integrations/${GetPublicPlansIntegration}"
+
+  GetPublicPlansPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetPublicPlansFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
 
   GetBillingOverviewFunction:
     Type: AWS::Serverless::Function

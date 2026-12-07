@@ -4,6 +4,7 @@ import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { ENTITY_TYPES, SAAS_SUBSCRIPTION_STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   getDocClient,
+  getPlansTableName,
   getSaaSBillingTableName,
   keys,
   mapDynamoError,
@@ -13,6 +14,7 @@ import {
   BASIC_PLAN_AMOUNT_PAISE,
   commitRazorpayPaymentTransaction,
   findCheckoutByRazorpayEntity,
+  getSaasPlanByCode,
 } from '../../../_shared/utils/billing.mjs';
 import { logger } from '../../../_shared/utils/logger.mjs';
 import { getRazorpayConfig, verifyRazorpayWebhookSignature } from '../../../_shared/utils/razorpay.mjs';
@@ -122,9 +124,29 @@ export function createHandler({ docClient, secretsClient } = {}) {
         return ok({ ignored: true, event: eventType }, 'Webhook acknowledged');
       }
 
+      let planRecord = null;
+      if (!checkoutIntent && subscriptionEntity?.notes?.planCode) {
+        try {
+          planRecord = await getSaasPlanByCode({
+            docClient: db,
+            plansTableName: process.env.PLANS_TABLE ? getPlansTableName() : null,
+            planCode: subscriptionEntity.notes.planCode,
+          });
+        } catch {
+          planRecord = null;
+        }
+      }
+
+      const expectedAmountPaise = Number(
+        checkoutIntent?.amountPaise ?? planRecord?.amountPaise ?? BASIC_PLAN_AMOUNT_PAISE
+      );
+      const expectedCurrency = String(
+        checkoutIntent?.currency ?? planRecord?.currency ?? 'INR'
+      ).toUpperCase();
+
       if (
-        Number(paymentEntity.amount) !== BASIC_PLAN_AMOUNT_PAISE ||
-        String(paymentEntity.currency || '').toUpperCase() !== 'INR' ||
+        Number(paymentEntity.amount) !== expectedAmountPaise ||
+        String(paymentEntity.currency || '').toUpperCase() !== expectedCurrency ||
         (paymentEntity.status && paymentEntity.status !== 'captured')
       ) {
         logger.warn('Ignoring non-matching Razorpay webhook amount or status', {
@@ -141,6 +163,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
         saasTableName,
         gymId,
         checkoutIntent,
+        planRecord,
         paymentEntity,
         subscriptionEntity,
         webhookEventKey,

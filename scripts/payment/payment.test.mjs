@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto';
 import { ENTITY_TYPES, PAYMENT_STATUS, ROLES, SAAS_PLANS, SAAS_SUBSCRIPTION_STATUS, STATUS } from '../../services/_shared/constants/roles.mjs';
 import { authorizeGymAccess } from '../../services/_shared/middleware/auth.mjs';
 import { clearRazorpayConfigCache } from '../../services/_shared/utils/razorpay.mjs';
+import { createHandler as getPublicPlansHandler } from '../../services/paymentservice/functions/getPublicPlans/index.mjs';
 import { createHandler as getBillingHandler } from '../../services/paymentservice/functions/getBillingOverview/index.mjs';
 import { createHandler as createCheckoutHandler } from '../../services/paymentservice/functions/createSaasCheckout/index.mjs';
 import { createHandler as verifyPaymentHandler } from '../../services/paymentservice/functions/verifySaasPayment/index.mjs';
@@ -15,6 +16,7 @@ import { createHandler as voidMemberPaymentHandler } from '../../services/paymen
 
 process.env.GYM_CORE_TABLE = 'fitnix-test-gym-core';
 process.env.SAAS_BILLING_TABLE = 'fitnix-test-saas-billing';
+process.env.PLANS_TABLE = 'fitnix-test-plans';
 process.env.COGNITO_CLIENT_ID = 'test-client-id';
 
 function parseBody(res) {
@@ -107,30 +109,41 @@ function createTransactionalDb(seed = []) {
     return true;
   }
 
+  function keyOf(keyObj) {
+    if (keyObj.PK !== undefined) return `${keyObj.PK}|${keyObj.SK}`;
+    return `PLAN#${keyObj.planCode}`;
+  }
+
   return {
     store,
     send: async (cmd) => {
       const name = cmd.constructor.name;
       if (name === 'GetCommand') {
-        const { PK, SK } = cmd.input.Key;
-        if (PK.startsWith('USER#') && SK === 'GYM#gym-1') {
-          const role = PK.replace('USER#user-', '');
-          return { Item: { userId: PK, gymId: 'gym-1', role, status: STATUS.ACTIVE } };
+        const keyObj = cmd.input.Key;
+        if (keyObj.PK?.startsWith('USER#') && keyObj.SK === 'GYM#gym-1') {
+          const role = keyObj.PK.replace('USER#user-', '');
+          return { Item: { userId: keyObj.PK, gymId: 'gym-1', role, status: STATUS.ACTIVE } };
         }
-        return { Item: clone(store.get(`${PK}|${SK}`)) };
+        return { Item: clone(store.get(keyOf(keyObj))) };
       }
 
       if (name === 'PutCommand') {
         const item = cmd.input.Item;
-        const mapKey = `${item.PK}|${item.SK}`;
+        const mapKey = keyOf(item);
         const cur = store.get(mapKey);
-        if (!checkCondition(cur, cmd.input)) {
+        if (cmd.input.ConditionExpression === 'attribute_not_exists(planCode)' ? Boolean(cur) : !checkCondition(cur, cmd.input)) {
           const err = new Error('ConditionalCheckFailedException');
           err.name = 'ConditionalCheckFailedException';
           throw err;
         }
         store.set(mapKey, clone(item));
         return {};
+      }
+
+      if (name === 'ScanCommand') {
+        return {
+          Items: clone([...store.values()].filter((item) => Boolean(item.planCode && !item.PK))),
+        };
       }
 
       if (name === 'UpdateCommand') {
@@ -605,6 +618,101 @@ test('Razorpay Subscriptions mode, recurring Month 2 renewal webhook, cancellati
   assert.equal(listedFees.statusCode, 200);
   assert.equal(parseBody(listedFees).data.summary.voidedCount, 1);
   assert.equal(parseBody(listedFees).data.summary.collectedTotal, 0);
+
+  delete process.env.RAZORPAY_BASIC_PLAN_ID;
+});
+
+test('lowering Basic plan price in DynamoDB PlansTable (e.g. Rs. 1 testing) updates catalog, switches checkout to Rs. 1 Order, and verifies Rs. 1 payment', async () => {
+  clearRazorpayConfigCache();
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_dyn';
+  process.env.RAZORPAY_KEY_SECRET = 'sec_dyn_111';
+  process.env.RAZORPAY_WEBHOOK_SECRET = 'wh_dyn_111';
+  // Even when a Rs. 499 Razorpay Subscription Plan ID is configured, Rs. 1 test price uses Orders API
+  process.env.RAZORPAY_BASIC_PLAN_ID = 'plan_Fixed499';
+
+  const db = createTransactionalDb([
+    ['PLAN#BASIC', {
+      planCode: 'BASIC',
+      name: 'Basic',
+      priceInr: 1,
+      currency: 'INR',
+      billingPeriodDays: 30,
+      purchasable: true,
+      comingSoon: false,
+      displayOrder: 1,
+    }],
+    ['PLAN#PREMIUM', {
+      planCode: 'PREMIUM',
+      name: 'Premium',
+      priceInr: 999, // Verify Coming Soon strips any accidentally entered price strictly
+      comingSoon: true,
+      purchasable: false,
+      displayOrder: 2,
+    }],
+  ]);
+
+  const pubRes = await getPublicPlansHandler({ docClient: db })({});
+  assert.equal(pubRes.statusCode, 200);
+  const pubPlans = parseBody(pubRes).data.plans;
+  const basic = pubPlans.find((p) => p.planCode === 'BASIC');
+  const premium = pubPlans.find((p) => p.planCode === 'PREMIUM');
+  assert.equal(basic.priceInr, 1);
+  assert.equal(basic.amountPaise, 100);
+  assert.equal(premium.comingSoon, true);
+  assert.equal(premium.priceInr, null);
+  assert.equal(premium.amountPaise, null);
+
+  const mockRazorpay = {
+    createOrder: async ({ amountPaise, currency }) => {
+      assert.equal(amountPaise, 100);
+      assert.equal(currency, 'INR');
+      return { id: 'order_TestRs1' };
+    },
+    fetchPayment: async (pid) => ({
+      id: pid,
+      amount: 100,
+      currency: 'INR',
+      status: 'captured',
+      order_id: 'order_TestRs1',
+      method: 'upi',
+    }),
+  };
+
+  const chkRes = await createCheckoutHandler({
+    docClient: db,
+    razorpayClient: mockRazorpay,
+    generateId: () => 'chk-rs1',
+  })(
+    authEvent({
+      role: ROLES.OWNER,
+      headers: { 'Idempotency-Key': 'idem-rs1-chk-01' },
+      body: { planCode: 'BASIC' },
+    })
+  );
+  assert.equal(chkRes.statusCode, 201);
+  const checkout = parseBody(chkRes).data.checkout;
+  assert.equal(checkout.mode, 'ORDER');
+  assert.equal(checkout.amountInr, 1);
+  assert.equal(checkout.amountPaise, 100);
+
+  const sig = hmacHex('order_TestRs1|pay_Rs1TestPay', process.env.RAZORPAY_KEY_SECRET);
+  const verRes = await verifyPaymentHandler({ docClient: db, razorpayClient: mockRazorpay })(
+    authEvent({
+      role: ROLES.OWNER,
+      headers: { 'Idempotency-Key': 'idem-rs1-ver-01' },
+      body: {
+        checkoutId: 'chk-rs1',
+        razorpayOrderId: 'order_TestRs1',
+        razorpayPaymentId: 'pay_Rs1TestPay',
+        razorpaySignature: sig,
+      },
+    })
+  );
+  assert.equal(verRes.statusCode, 200);
+  const verData = parseBody(verRes).data;
+  assert.equal(verData.subscription.hasActiveAccess, true);
+  assert.equal(verData.subscription.amountInr, 1);
+  assert.equal(verData.payment.amount, 1);
 
   delete process.env.RAZORPAY_BASIC_PLAN_ID;
 });

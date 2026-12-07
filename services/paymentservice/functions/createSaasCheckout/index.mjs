@@ -6,6 +6,7 @@ import {
   formatSaasSubscription,
   getDocClient,
   getGymCoreTableName,
+  getPlansTableName,
   getSaaSBillingTableName,
   keys,
   mapDynamoError,
@@ -16,9 +17,8 @@ import {
   withHandler,
 } from '../../../_shared/middleware/auth.mjs';
 import {
-  BASIC_PLAN_AMOUNT_PAISE,
   BASIC_PLAN_PRICE_INR,
-  BILLING_PLANS,
+  getSaasPlanByCode,
 } from '../../../_shared/utils/billing.mjs';
 import {
   acquireIdempotencyLock,
@@ -48,6 +48,7 @@ export function createHandler({
     const db = docClient || getDocClient();
     const coreTableName = getGymCoreTableName();
     const saasTableName = getSaaSBillingTableName();
+    const plansTableName = getPlansTableName();
 
     await authorizeGymAccess({
       docClient: db,
@@ -61,15 +62,27 @@ export function createHandler({
     const planCode = String(body.planCode || SAAS_PLANS.BASIC)
       .trim()
       .toUpperCase();
-    if (planCode === SAAS_PLANS.PREMIUM) {
+
+    const planRecord = await getSaasPlanByCode({
+      docClient: db,
+      plansTableName,
+      planCode,
+    });
+
+    if (planRecord.comingSoon || !planRecord.purchasable) {
       throw new AppError(
         400,
         ERROR_CODES.PLAN_COMING_SOON,
-        'Fitnix Premium (WhatsApp automation & upcoming services) is coming soon and cannot be purchased yet.'
+        `${planRecord.name} (WhatsApp automation & upcoming services) is coming soon and cannot be purchased yet.`
       );
     }
-    if (planCode !== SAAS_PLANS.BASIC) {
-      throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'Unsupported subscription planCode');
+
+    if (!planRecord.amountPaise || planRecord.amountPaise < 100) {
+      throw new AppError(
+        400,
+        ERROR_CODES.INVALID_INPUT,
+        `Configured price for ${planRecord.name} must be at least 1 ${planRecord.currency || 'INR'}`
+      );
     }
 
     const billingType = body.billingType
@@ -91,7 +104,13 @@ export function createHandler({
       gymId,
       scope: 'SAAS_CHECKOUT',
       key: idempotencyKey,
-      payload: { gymId, userId: auth.userId, planCode, billingType },
+      payload: {
+        gymId,
+        userId: auth.userId,
+        planCode,
+        billingType,
+        amountPaise: planRecord.amountPaise,
+      },
       now,
     });
 
@@ -116,24 +135,33 @@ export function createHandler({
           throw new AppError(
             409,
             ERROR_CODES.SUBSCRIPTION_ALREADY_ACTIVE,
-            `Fitnix Basic is already active until ${currentSub.currentPeriodEnd.slice(0, 10)}.`
+            `Fitnix ${currentSub.planName || 'Basic'} is already active until ${currentSub.currentPeriodEnd.slice(0, 10)}.`
           );
         }
       }
 
       const config = await getRazorpayConfig({ secretsClient });
+
+      // Only bind env RAZORPAY_BASIC_PLAN_ID when price equals the Rs. 499 plan price;
+      // lowered test prices in DynamoDB PlansTable (e.g. Rs. 1) automatically use Razorpay Orders.
+      const candidateRazorpayPlanId =
+        planRecord.razorpayPlanId ||
+        (planCode === SAAS_PLANS.BASIC && planRecord.priceInr === BASIC_PLAN_PRICE_INR
+          ? config.basicPlanId
+          : null);
+
       const resolvedMode =
         billingType === 'ORDER'
           ? 'ORDER'
-          : billingType === 'SUBSCRIPTION' || Boolean(config.basicPlanId)
+          : billingType === 'SUBSCRIPTION' || Boolean(candidateRazorpayPlanId)
             ? 'SUBSCRIPTION'
             : 'ORDER';
 
-      if (resolvedMode === 'SUBSCRIPTION' && !config.basicPlanId) {
+      if (resolvedMode === 'SUBSCRIPTION' && !candidateRazorpayPlanId) {
         throw new AppError(
           400,
           ERROR_CODES.PAYMENT_GATEWAY_NOT_CONFIGURED,
-          'RAZORPAY_BASIC_PLAN_ID is not configured for recurring Subscriptions.'
+          'RAZORPAY_BASIC_PLAN_ID (or plan.razorpayPlanId) is required for Subscriptions mode.'
         );
       }
 
@@ -157,16 +185,16 @@ export function createHandler({
 
       if (resolvedMode === 'SUBSCRIPTION') {
         const sub = await razorpay.createSubscription({
-          planId: config.basicPlanId,
+          planId: candidateRazorpayPlanId,
           totalCount: 120,
           notes: { gymId, checkoutId, userId: auth.userId, planCode },
         });
         razorpaySubscriptionId = sub.id;
-        razorpayPlanId = config.basicPlanId;
+        razorpayPlanId = candidateRazorpayPlanId;
       } else {
         const order = await razorpay.createOrder({
-          amountPaise: BASIC_PLAN_AMOUNT_PAISE,
-          currency: 'INR',
+          amountPaise: planRecord.amountPaise,
+          currency: planRecord.currency || 'INR',
           receipt,
           notes: { gymId, checkoutId, userId: auth.userId, planCode },
         });
@@ -179,16 +207,17 @@ export function createHandler({
           checkoutId,
           gymId,
           planCode,
-          planName: BILLING_PLANS.BASIC.name,
+          planName: planRecord.name,
           mode: resolvedMode,
           keyId: config.keyId,
-          amountPaise: BASIC_PLAN_AMOUNT_PAISE,
-          amountInr: BASIC_PLAN_PRICE_INR,
-          currency: 'INR',
+          amountPaise: planRecord.amountPaise,
+          amountInr: planRecord.priceInr,
+          currency: planRecord.currency || 'INR',
+          billingPeriodDays: planRecord.billingPeriodDays || 30,
           razorpayOrderId,
           razorpaySubscriptionId,
           receipt,
-          description: `${BILLING_PLANS.BASIC.name} Plan (Rs. ${BASIC_PLAN_PRICE_INR}/month)`,
+          description: `${planRecord.name} Plan (Rs. ${planRecord.priceInr}/${planRecord.intervalLabel || 'month'})`,
           prefill: {
             name: userRes?.Item?.name || gymRes?.Item?.gymName || auth.username || '',
             email: userRes?.Item?.email || auth.email || '',
@@ -211,9 +240,11 @@ export function createHandler({
         gymId,
         userId: auth.userId,
         planCode,
-        amountPaise: BASIC_PLAN_AMOUNT_PAISE,
-        amountInr: BASIC_PLAN_PRICE_INR,
-        currency: 'INR',
+        planName: planRecord.name,
+        amountPaise: planRecord.amountPaise,
+        amountInr: planRecord.priceInr,
+        currency: planRecord.currency || 'INR',
+        billingPeriodDays: planRecord.billingPeriodDays || 30,
         razorpayMode: resolvedMode,
         razorpayOrderId,
         razorpaySubscriptionId,
