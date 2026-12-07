@@ -15,6 +15,7 @@ const BASE_FALSE = {
   crmservice: false,
   attendanceservice: false,
   analyticsservice: false,
+  paymentservice: false,
 };
 
 const BASE_ALL_TRUE = {
@@ -26,6 +27,7 @@ const BASE_ALL_TRUE = {
   crmservice: true,
   attendanceservice: true,
   analyticsservice: true,
+  paymentservice: true,
 };
 
 test('detectChangedServices targets only the changed microservice', () => {
@@ -56,6 +58,10 @@ test('detectChangedServices targets only the changed microservice', () => {
   assert.deepEqual(
     detectChangedServices(['services/analyticsservice/functions/getDashboardAnalytics/index.mjs']),
     { ...BASE_FALSE, analyticsservice: true }
+  );
+  assert.deepEqual(
+    detectChangedServices(['services/paymentservice/functions/createSaasCheckout/index.mjs']),
+    { ...BASE_FALSE, paymentservice: true }
   );
   assert.deepEqual(
     detectChangedServices(['services/_shared/health.mjs']),

@@ -32,6 +32,10 @@ test('loadSatelliteServiceSpecs parses all 6 satellite SAM templates cleanly', (
   assert.equal(routesByKey.get('GET /gyms/{gymId}/attendance')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('GET /attendance/qr/verify')?.authorizationType, 'NONE');
   assert.equal(routesByKey.get('GET /gyms/{gymId}/analytics/dashboard')?.authorizationType, 'JWT');
+  assert.equal(routesByKey.get('GET /gyms/{gymId}/billing')?.authorizationType, 'JWT');
+  assert.equal(routesByKey.get('POST /gyms/{gymId}/billing/checkout')?.authorizationType, 'JWT');
+  assert.equal(routesByKey.get('POST /webhooks/razorpay')?.authorizationType, 'NONE');
+  assert.equal(routesByKey.get('GET /gyms/{gymId}/member-payments')?.authorizationType, 'JWT');
 });
 
 function createMockAwsClient(initialState = {}) {

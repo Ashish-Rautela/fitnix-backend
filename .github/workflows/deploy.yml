@@ -25,6 +25,7 @@ on:
           - crmservice
           - attendanceservice
           - analyticsservice
+          - paymentservice
 
 permissions:
   contents: read
@@ -65,7 +66,7 @@ jobs:
           echo "No deployable service changes detected — skipped AWS deploy." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup AWS SAM
-        if: steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.gymservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.staffservice == 'true' || steps.changes.outputs.crmservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true'
+        if: steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.gymservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.staffservice == 'true' || steps.changes.outputs.crmservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true' || steps.changes.outputs.paymentservice == 'true'
         uses: aws-actions/setup-sam@v2
 
       - name: Configure AWS credentials
@@ -82,7 +83,7 @@ jobs:
           STAGE="${{ github.event.inputs.stage || vars.DEPLOY_STAGE || 'dev' }}"
           echo "DEPLOY_STAGE=${STAGE}" >> "$GITHUB_ENV"
 
-          if [ "${{ steps.changes.outputs.identityservice }}" = "true" ] || [ "${{ steps.changes.outputs.gymservice }}" = "true" ] || [ "${{ steps.changes.outputs.memberservice }}" = "true" ] || [ "${{ steps.changes.outputs.staffservice }}" = "true" ] || [ "${{ steps.changes.outputs.crmservice }}" = "true" ] || [ "${{ steps.changes.outputs.attendanceservice }}" = "true" ] || [ "${{ steps.changes.outputs.analyticsservice }}" = "true" ]; then
+          if [ "${{ steps.changes.outputs.identityservice }}" = "true" ] || [ "${{ steps.changes.outputs.gymservice }}" = "true" ] || [ "${{ steps.changes.outputs.memberservice }}" = "true" ] || [ "${{ steps.changes.outputs.staffservice }}" = "true" ] || [ "${{ steps.changes.outputs.crmservice }}" = "true" ] || [ "${{ steps.changes.outputs.attendanceservice }}" = "true" ] || [ "${{ steps.changes.outputs.analyticsservice }}" = "true" ] || [ "${{ steps.changes.outputs.paymentservice }}" = "true" ]; then
             RAW_CORS_ALLOWED_ORIGIN="${{ secrets.CORS_ALLOWED_ORIGIN || vars.CORS_ALLOWED_ORIGIN }}" \
             RAW_OAUTH_CALLBACK_URL="${{ secrets.OAUTH_CALLBACK_URL || vars.OAUTH_CALLBACK_URL }}" \
             RAW_OAUTH_LOGOUT_URL="${{ secrets.OAUTH_LOGOUT_URL || vars.OAUTH_LOGOUT_URL }}" \
@@ -110,7 +111,7 @@ jobs:
           fi
 
       - name: Deploy DynamoDB CloudFormation stack
-        if: steps.changes.outputs.dynamodb == 'true' || steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.gymservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.staffservice == 'true' || steps.changes.outputs.crmservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true'
+        if: steps.changes.outputs.dynamodb == 'true' || steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.gymservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.staffservice == 'true' || steps.changes.outputs.crmservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true' || steps.changes.outputs.paymentservice == 'true'
         run: |
           if [ "${{ steps.changes.outputs.dynamodb }}" = "true" ] || ! aws cloudformation describe-stacks --stack-name "fitnix-infra-dynamodb-${DEPLOY_STAGE}" >/dev/null 2>&1; then
             aws cloudformation deploy \
@@ -219,6 +220,7 @@ jobs:
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
@@ -242,6 +244,7 @@ jobs:
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
@@ -265,6 +268,7 @@ jobs:
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
@@ -288,6 +292,7 @@ jobs:
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
@@ -311,14 +316,48 @@ jobs:
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
               "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
 
+      - name: Stage and validate Payment Service CloudFormation bundle
+        if: steps.changes.outputs.paymentservice == 'true'
+        run: |
+          node scripts/stage-service.mjs paymentservice
+          sam validate --template-file .build/paymentservice/template.yaml
+
+      - name: Deploy Payment Service CloudFormation stack
+        if: steps.changes.outputs.paymentservice == 'true'
+        env:
+          RZP_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID || vars.RAZORPAY_KEY_ID }}
+          RZP_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
+          RZP_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
+          RZP_BASIC_PLAN_ID: ${{ secrets.RAZORPAY_BASIC_PLAN_ID || vars.RAZORPAY_BASIC_PLAN_ID }}
+        run: |
+          sam deploy \
+            --template-file .build/paymentservice/template.yaml \
+            --stack-name "fitnix-paymentservice-${DEPLOY_STAGE}" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
+            --parameter-overrides \
+              "Stage=${DEPLOY_STAGE}" \
+              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
+              "FrontendOrigin=${FRONTEND_ORIGIN}" \
+              "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
+              "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
+              "RazorpayKeyId=${RZP_KEY_ID:-NONE}" \
+              "RazorpayKeySecret=${RZP_KEY_SECRET:-NONE}" \
+              "RazorpayWebhookSecret=${RZP_WEBHOOK_SECRET:-NONE}" \
+              "RazorpayBasicPlanId=${RZP_BASIC_PLAN_ID:-NONE}" \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
+
       - name: Publish HTTP API stage and verify cross-stack routes
-        if: steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.gymservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.staffservice == 'true' || steps.changes.outputs.crmservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true'
+        if: steps.changes.outputs.identityservice == 'true' || steps.changes.outputs.gymservice == 'true' || steps.changes.outputs.memberservice == 'true' || steps.changes.outputs.staffservice == 'true' || steps.changes.outputs.crmservice == 'true' || steps.changes.outputs.attendanceservice == 'true' || steps.changes.outputs.analyticsservice == 'true' || steps.changes.outputs.paymentservice == 'true'
         run: |
           HTTP_API_ID=$(aws cloudformation describe-stacks \
             --stack-name "fitnix-identityservice-${DEPLOY_STAGE}" \
@@ -383,7 +422,7 @@ jobs:
           fi
 
           failed=0
-          for path in "/gyms/test" "/gyms/test/members" "/gyms/test/attendance" "/staff/invites" "/gyms/test/leads" "/gyms/test/analytics/dashboard" "/member/me"; do
+          for path in "/gyms/test" "/gyms/test/members" "/gyms/test/attendance" "/staff/invites" "/gyms/test/leads" "/gyms/test/analytics/dashboard" "/gyms/test/billing" "/gyms/test/member-payments" "/member/me"; do
             code="000"
             for attempt in 1 2 3 4 5 6 7 8; do
               code=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_API_URL}${path}")

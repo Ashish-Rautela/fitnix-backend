@@ -10,6 +10,7 @@ export const SATELLITE_SERVICES = [
   'crmservice',
   'attendanceservice',
   'analyticsservice',
+  'paymentservice',
 ];
 
 const __dirname = dirname(fileURLToPath(import.meta.url));

@@ -1,7 +1,11 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../constants/errors.mjs';
-import { MEMBERSHIP_STATUS, STATUS } from '../constants/roles.mjs';
+import {
+  MEMBERSHIP_STATUS,
+  SAAS_SUBSCRIPTION_STATUS,
+  STATUS,
+} from '../constants/roles.mjs';
 import { AppError } from '../utils/response.mjs';
 
 let cachedDocClient;
@@ -68,6 +72,28 @@ export const keys = {
     SK: `STAFF_ATTENDANCE#${date}#${staffId}`,
   }),
   lead: (gymId, leadId) => ({ PK: `GYM#${gymId}`, SK: `LEAD#${leadId}` }),
+  saasSubscription: (gymId) => ({ PK: `GYM#${gymId}`, SK: 'SUBSCRIPTION' }),
+  saasCheckout: (gymId, checkoutId) => ({ PK: `GYM#${gymId}`, SK: `CHECKOUT#${checkoutId}` }),
+  saasPayment: (gymId, paidAt, paymentId) => ({
+    PK: `GYM#${gymId}`,
+    SK: `SAAS_PAYMENT#${paidAt}#${paymentId}`,
+  }),
+  memberPayment: (gymId, paidAt, paymentId) => ({
+    PK: `GYM#${gymId}`,
+    SK: `MEMBER_PAYMENT#${paidAt}#${paymentId}`,
+  }),
+  idempotencyRecord: (gymId, scope, keyHash) => ({
+    PK: `GYM#${gymId}`,
+    SK: `IDEMPOTENCY#${scope}#${keyHash}`,
+  }),
+  razorpayPaymentClaim: (paymentId) => ({
+    PK: 'PAYMENT_CLAIM#RAZORPAY',
+    SK: `PAYMENT#${paymentId}`,
+  }),
+  razorpayWebhookEvent: (eventId) => ({
+    PK: 'WEBHOOK#RAZORPAY',
+    SK: `EVENT#${eventId}`,
+  }),
 };
 
 export function formatUserProfile(item) {
@@ -268,6 +294,108 @@ export function formatPlan(item) {
     status: item.status || STATUS.ACTIVE,
     createdAt: item.createdAt ?? null,
     updatedAt: item.updatedAt ?? null,
+  };
+}
+
+/**
+ * Formats a gym's Fitnix SaaS subscription record and resolves real-time active access.
+ */
+export function formatSaasSubscription(item, now = new Date()) {
+  if (!item) {
+    return {
+      planCode: null,
+      planName: null,
+      status: SAAS_SUBSCRIPTION_STATUS.NONE,
+      hasActiveAccess: false,
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
+      billingMode: null,
+      amountInr: null,
+      currency: 'INR',
+      autoRenew: false,
+      cancelAtPeriodEnd: false,
+      razorpaySubscriptionId: null,
+      lastPaymentId: null,
+      updatedAt: null,
+    };
+  }
+
+  const nowIso = now.toISOString();
+  const isWithinPeriod = Boolean(item.currentPeriodEnd && item.currentPeriodEnd > nowIso);
+  let effectiveStatus = item.status || SAAS_SUBSCRIPTION_STATUS.NONE;
+  if (effectiveStatus === SAAS_SUBSCRIPTION_STATUS.ACTIVE && !isWithinPeriod) {
+    effectiveStatus = SAAS_SUBSCRIPTION_STATUS.EXPIRED;
+  }
+
+  const hasActiveAccess =
+    isWithinPeriod &&
+    (effectiveStatus === SAAS_SUBSCRIPTION_STATUS.ACTIVE ||
+      (effectiveStatus === SAAS_SUBSCRIPTION_STATUS.CANCELLED && Boolean(item.cancelAtPeriodEnd)));
+
+  return {
+    planCode: item.planCode ?? null,
+    planName: item.planName ?? null,
+    status: effectiveStatus,
+    hasActiveAccess,
+    currentPeriodStart: item.currentPeriodStart ?? null,
+    currentPeriodEnd: item.currentPeriodEnd ?? null,
+    billingMode: item.billingMode ?? null,
+    amountInr: item.amountInr ?? null,
+    currency: item.currency || 'INR',
+    autoRenew: Boolean(item.autoRenew),
+    cancelAtPeriodEnd: Boolean(item.cancelAtPeriodEnd),
+    razorpaySubscriptionId: item.razorpaySubscriptionId ?? null,
+    lastPaymentId: item.lastPaymentId ?? null,
+    updatedAt: item.updatedAt ?? null,
+  };
+}
+
+export function formatSaasPayment(item) {
+  if (!item) return null;
+  return {
+    paymentId: item.paymentId,
+    gymId: item.gymId,
+    checkoutId: item.checkoutId ?? null,
+    planCode: item.planCode,
+    planName: item.planName ?? 'Basic',
+    amount: item.amount,
+    amountPaise: item.amountPaise,
+    currency: item.currency || 'INR',
+    billingMode: item.billingMode ?? null,
+    method: item.method ?? null,
+    status: item.status,
+    receiptNumber: item.receiptNumber ?? null,
+    razorpayOrderId: item.razorpayOrderId ?? null,
+    razorpaySubscriptionId: item.razorpaySubscriptionId ?? null,
+    periodStart: item.periodStart ?? null,
+    periodEnd: item.periodEnd ?? null,
+    paidByUserId: item.paidByUserId ?? null,
+    paidAt: item.paidAt ?? null,
+  };
+}
+
+export function formatMemberPayment(item) {
+  if (!item) return null;
+  return {
+    paymentId: item.paymentId,
+    gymId: item.gymId,
+    memberId: item.memberId,
+    memberName: item.memberName ?? null,
+    planId: item.planId ?? null,
+    planName: item.planName ?? null,
+    amount: item.amount,
+    currency: item.currency || 'INR',
+    paymentMethod: item.paymentMethod,
+    paymentType: item.paymentType,
+    status: item.status,
+    referenceNumber: item.referenceNumber ?? null,
+    notes: item.notes ?? null,
+    paidAt: item.paidAt,
+    recordedBy: item.recordedBy ?? null,
+    voidedAt: item.voidedAt ?? null,
+    voidedBy: item.voidedBy ?? null,
+    voidReason: item.voidReason ?? null,
+    createdAt: item.createdAt ?? null,
   };
 }
 

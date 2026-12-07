@@ -9,6 +9,9 @@ Parameters:
   GymCoreTableName:
     Type: String
     Default: fitnix-dev-gym-core
+  SaaSBillingTableName:
+    Type: String
+    Default: fitnix-dev-saas-billing
   FrontendOrigin:
     Type: String
     Default: https://app.example.com
@@ -38,6 +41,8 @@ Globals:
       Variables:
         STAGE: !Ref Stage
         GYM_CORE_TABLE: !Ref GymCoreTableName
+        SAAS_BILLING_TABLE: !Ref SaaSBillingTableName
+        ENFORCE_SAAS_SUBSCRIPTION: "true"
         COGNITO_CLIENT_ID:
           Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
         MEMBER_JWT_SECRET_ARN:
@@ -86,6 +91,11 @@ Resources:
                   - secretsmanager:GetSecretValue
                 Resource:
                   Fn::ImportValue: !Sub "fitnix-memberservice-${Stage}-MemberJwtSecretArn"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SaaSBillingTableName}
 
   AttendanceCognitoAuthorizer:
     Type: AWS::ApiGatewayV2::Authorizer

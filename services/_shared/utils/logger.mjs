@@ -17,6 +17,13 @@ const SENSITIVE_KEYS = new Set([
   'code',
   'clientsecret',
   'google_client_secret',
+  'keysecret',
+  'razorpaykeysecret',
+  'razorpay_key_secret',
+  'webhooksecret',
+  'razorpay_webhook_secret',
+  'razorpaysignature',
+  'x-razorpay-signature',
   'secret',
 ]);
 

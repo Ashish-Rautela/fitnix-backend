@@ -1,0 +1,264 @@
+import { randomUUID } from 'node:crypto';
+import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
+import { ENTITY_TYPES, ROLES, SAAS_PLANS } from '../../../_shared/constants/roles.mjs';
+import {
+  formatSaasSubscription,
+  getDocClient,
+  getGymCoreTableName,
+  getSaaSBillingTableName,
+  keys,
+  mapDynamoError,
+} from '../../../_shared/database/dynamo.mjs';
+import {
+  authorizeGymAccess,
+  getAuthContext,
+  withHandler,
+} from '../../../_shared/middleware/auth.mjs';
+import {
+  BASIC_PLAN_AMOUNT_PAISE,
+  BASIC_PLAN_PRICE_INR,
+  BILLING_PLANS,
+} from '../../../_shared/utils/billing.mjs';
+import {
+  acquireIdempotencyLock,
+  buildCompleteIdempotencyTransactItem,
+  extractIdempotencyKey,
+  releaseIdempotencyLock,
+} from '../../../_shared/utils/idempotency.mjs';
+import { createRazorpayClient, getRazorpayConfig } from '../../../_shared/utils/razorpay.mjs';
+import { AppError, created, ok } from '../../../_shared/utils/response.mjs';
+import { getPathParam, parseJsonBody } from '../../../_shared/validation/common.mjs';
+
+const BILLING_ADMIN_ROLES = [ROLES.OWNER, ROLES.ADMIN];
+const EARLY_RENEWAL_WINDOW_DAYS = 7;
+
+export function createHandler({
+  docClient,
+  secretsClient,
+  fetchImpl,
+  razorpayClient: injectedRazorpay,
+  generateId = randomUUID,
+} = {}) {
+  return withHandler(async (event) => {
+    const auth = getAuthContext(event);
+    const gymId = getPathParam(event, 'gymId');
+    const body = parseJsonBody(event);
+
+    const db = docClient || getDocClient();
+    const coreTableName = getGymCoreTableName();
+    const saasTableName = getSaaSBillingTableName();
+
+    await authorizeGymAccess({
+      docClient: db,
+      tableName: coreTableName,
+      userId: auth.userId,
+      gymId,
+      allowedRoles: BILLING_ADMIN_ROLES,
+      requireActiveSubscription: false,
+    });
+
+    const planCode = String(body.planCode || SAAS_PLANS.BASIC)
+      .trim()
+      .toUpperCase();
+    if (planCode === SAAS_PLANS.PREMIUM) {
+      throw new AppError(
+        400,
+        ERROR_CODES.PLAN_COMING_SOON,
+        'Fitnix Premium (WhatsApp automation & upcoming services) is coming soon and cannot be purchased yet.'
+      );
+    }
+    if (planCode !== SAAS_PLANS.BASIC) {
+      throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'Unsupported subscription planCode');
+    }
+
+    const billingType = body.billingType
+      ? String(body.billingType).trim().toUpperCase()
+      : 'AUTO';
+    if (!['AUTO', 'ORDER', 'SUBSCRIPTION'].includes(billingType)) {
+      throw new AppError(
+        400,
+        ERROR_CODES.INVALID_INPUT,
+        'billingType must be AUTO, ORDER, or SUBSCRIPTION'
+      );
+    }
+
+    const idempotencyKey = extractIdempotencyKey(event, body, { required: true });
+    const now = new Date();
+    const lock = await acquireIdempotencyLock({
+      docClient: db,
+      tableName: saasTableName,
+      gymId,
+      scope: 'SAAS_CHECKOUT',
+      key: idempotencyKey,
+      payload: { gymId, userId: auth.userId, planCode, billingType },
+      now,
+    });
+
+    if (lock.replay) {
+      return ok(
+        { ...lock.response.data, idempotent: true },
+        lock.response.message || 'Checkout already created'
+      );
+    }
+
+    try {
+      const [subRes, gymRes, userRes] = await Promise.all([
+        db.send(new GetCommand({ TableName: saasTableName, Key: keys.saasSubscription(gymId) })),
+        db.send(new GetCommand({ TableName: coreTableName, Key: keys.gymProfile(gymId) })),
+        db.send(new GetCommand({ TableName: coreTableName, Key: keys.userProfile(auth.userId) })),
+      ]);
+
+      const currentSub = formatSaasSubscription(subRes?.Item, now);
+      if (currentSub.hasActiveAccess && currentSub.currentPeriodEnd) {
+        const msRemaining = new Date(currentSub.currentPeriodEnd).getTime() - now.getTime();
+        if (msRemaining > EARLY_RENEWAL_WINDOW_DAYS * 86400 * 1000) {
+          throw new AppError(
+            409,
+            ERROR_CODES.SUBSCRIPTION_ALREADY_ACTIVE,
+            `Fitnix Basic is already active until ${currentSub.currentPeriodEnd.slice(0, 10)}.`
+          );
+        }
+      }
+
+      const config = await getRazorpayConfig({ secretsClient });
+      const resolvedMode =
+        billingType === 'ORDER'
+          ? 'ORDER'
+          : billingType === 'SUBSCRIPTION' || Boolean(config.basicPlanId)
+            ? 'SUBSCRIPTION'
+            : 'ORDER';
+
+      if (resolvedMode === 'SUBSCRIPTION' && !config.basicPlanId) {
+        throw new AppError(
+          400,
+          ERROR_CODES.PAYMENT_GATEWAY_NOT_CONFIGURED,
+          'RAZORPAY_BASIC_PLAN_ID is not configured for recurring Subscriptions.'
+        );
+      }
+
+      const razorpay =
+        injectedRazorpay ||
+        createRazorpayClient({
+          keyId: config.keyId,
+          keySecret: config.keySecret,
+          fetchImpl,
+        });
+
+      const checkoutId = generateId();
+      const nowIso = now.toISOString();
+      const shortGym = gymId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12);
+      const shortCheckout = checkoutId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12);
+      const receipt = `fnx_${shortGym}_${shortCheckout}`;
+
+      let razorpayOrderId = null;
+      let razorpaySubscriptionId = null;
+      let razorpayPlanId = null;
+
+      if (resolvedMode === 'SUBSCRIPTION') {
+        const sub = await razorpay.createSubscription({
+          planId: config.basicPlanId,
+          totalCount: 120,
+          notes: { gymId, checkoutId, userId: auth.userId, planCode },
+        });
+        razorpaySubscriptionId = sub.id;
+        razorpayPlanId = config.basicPlanId;
+      } else {
+        const order = await razorpay.createOrder({
+          amountPaise: BASIC_PLAN_AMOUNT_PAISE,
+          currency: 'INR',
+          receipt,
+          notes: { gymId, checkoutId, userId: auth.userId, planCode },
+        });
+        razorpayOrderId = order.id;
+      }
+
+      const razorpayEntityId = razorpaySubscriptionId || razorpayOrderId;
+      const checkoutResponse = {
+        checkout: {
+          checkoutId,
+          gymId,
+          planCode,
+          planName: BILLING_PLANS.BASIC.name,
+          mode: resolvedMode,
+          keyId: config.keyId,
+          amountPaise: BASIC_PLAN_AMOUNT_PAISE,
+          amountInr: BASIC_PLAN_PRICE_INR,
+          currency: 'INR',
+          razorpayOrderId,
+          razorpaySubscriptionId,
+          receipt,
+          description: `${BILLING_PLANS.BASIC.name} Plan (Rs. ${BASIC_PLAN_PRICE_INR}/month)`,
+          prefill: {
+            name: userRes?.Item?.name || gymRes?.Item?.gymName || auth.username || '',
+            email: userRes?.Item?.email || auth.email || '',
+            contact: gymRes?.Item?.phone || '',
+          },
+          notes: {
+            gymId,
+            checkoutId,
+            planCode,
+          },
+        },
+      };
+
+      const checkoutItem = {
+        ...keys.saasCheckout(gymId, checkoutId),
+        GSI1PK: `RAZORPAY#${razorpayEntityId}`,
+        GSI1SK: `GYM#${gymId}`,
+        entityType: ENTITY_TYPES.SAAS_CHECKOUT,
+        checkoutId,
+        gymId,
+        userId: auth.userId,
+        planCode,
+        amountPaise: BASIC_PLAN_AMOUNT_PAISE,
+        amountInr: BASIC_PLAN_PRICE_INR,
+        currency: 'INR',
+        razorpayMode: resolvedMode,
+        razorpayOrderId,
+        razorpaySubscriptionId,
+        razorpayPlanId,
+        receipt,
+        status: 'CREATED',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        ttl: Math.floor(now.getTime() / 1000) + 7 * 86400,
+      };
+
+      await db.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Put: {
+                TableName: saasTableName,
+                Item: checkoutItem,
+                ConditionExpression: 'attribute_not_exists(PK)',
+              },
+            },
+            buildCompleteIdempotencyTransactItem({
+              tableName: saasTableName,
+              recordKey: lock.recordKey,
+              requestHash: lock.requestHash,
+              statusCode: 201,
+              data: checkoutResponse,
+              message: 'Razorpay checkout created successfully',
+              nowIso,
+            }),
+          ],
+        })
+      );
+
+      return created(checkoutResponse, 'Razorpay checkout created successfully');
+    } catch (err) {
+      await releaseIdempotencyLock({
+        docClient: db,
+        tableName: saasTableName,
+        recordKey: lock.recordKey,
+        requestHash: lock.requestHash,
+      });
+      throw err instanceof AppError ? err : mapDynamoError(err);
+    }
+  });
+}
+
+export const handler = createHandler();

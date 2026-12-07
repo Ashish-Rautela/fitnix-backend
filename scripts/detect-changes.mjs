@@ -11,6 +11,7 @@ const APP_SERVICES = [
   'crmservice',
   'attendanceservice',
   'analyticsservice',
+  'paymentservice',
 ];
 
 const ALL_TRUE = Object.freeze({

@@ -1,0 +1,468 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fitnix Payment Service (Razorpay SaaS Billing, Webhooks, and Member Fee Ledger)
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+  GymCoreTableName:
+    Type: String
+    Default: fitnix-dev-gym-core
+  SaaSBillingTableName:
+    Type: String
+    Default: fitnix-dev-saas-billing
+  FrontendOrigin:
+    Type: String
+    Default: https://app.example.com
+  ExtraCorsOrigins:
+    Type: String
+    Default: NONE
+  IncludeLocalhost:
+    Type: String
+    AllowedValues:
+      - "true"
+      - "false"
+    Default: "true"
+  RazorpayKeyId:
+    Type: String
+    Default: NONE
+  RazorpayKeySecret:
+    Type: String
+    NoEcho: true
+    Default: NONE
+  RazorpayWebhookSecret:
+    Type: String
+    NoEcho: true
+    Default: NONE
+  RazorpayBasicPlanId:
+    Type: String
+    Default: NONE
+
+Conditions:
+  AllowLocalhost: !Equals [!Ref IncludeLocalhost, "true"]
+  HasExtraCorsOrigins: !And [!Not [!Equals [!Ref ExtraCorsOrigins, "NONE"]], !Not [!Equals [!Ref ExtraCorsOrigins, ""]]]
+
+Globals:
+  Function:
+    CodeUri: src/
+    Runtime: nodejs20.x
+    Architectures:
+      - arm64
+    MemorySize: 256
+    Timeout: 15
+    Environment:
+      Variables:
+        STAGE: !Ref Stage
+        GYM_CORE_TABLE: !Ref GymCoreTableName
+        SAAS_BILLING_TABLE: !Ref SaaSBillingTableName
+        COGNITO_CLIENT_ID:
+          Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+        RAZORPAY_SECRET_ARN: !Ref RazorpayConfigSecret
+        ENFORCE_SAAS_SUBSCRIPTION: "false"
+        CORS_ALLOWED_ORIGIN: !If
+          - AllowLocalhost
+          - !If
+            - HasExtraCorsOrigins
+            - !Sub "http://localhost:5173,${FrontendOrigin},${ExtraCorsOrigins}"
+            - !Sub "http://localhost:5173,${FrontendOrigin}"
+          - !If
+            - HasExtraCorsOrigins
+            - !Sub "${FrontendOrigin},${ExtraCorsOrigins}"
+            - !Ref FrontendOrigin
+
+Resources:
+  RazorpayConfigSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Razorpay API credentials and SaaS Basic plan ID for Fitnix paymentservice
+      SecretString: !Sub |
+        {
+          "keyId": "${RazorpayKeyId}",
+          "keySecret": "${RazorpayKeySecret}",
+          "webhookSecret": "${RazorpayWebhookSecret}",
+          "basicPlanId": "${RazorpayBasicPlanId}"
+        }
+
+  PaymentLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: PaymentBillingAndCoreReadAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SaaSBillingTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SaaSBillingTableName}/index/*
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}/index/*
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource: !Ref RazorpayConfigSecret
+
+  PaymentCognitoAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      AuthorizerType: JWT
+      IdentitySource:
+        - "$request.header.Authorization"
+      Name: !Sub fitnix-paymentservice-${Stage}-jwt
+      JwtConfiguration:
+        Issuer:
+          Fn::Sub:
+            - "https://cognito-idp.${AWS::Region}.amazonaws.com/${PoolId}"
+            - PoolId:
+                Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolId"
+        Audience:
+          - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+
+  # --- Fitnix SaaS Billing (Razorpay Basic Rs. 499 & Premium Coming Soon) ---
+
+  GetBillingOverviewFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-payment-${Stage}-getBillingOverview
+      Handler: paymentservice/functions/getBillingOverview/index.handler
+      Role: !GetAtt PaymentLambdaRole.Arn
+
+  GetBillingOverviewIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetBillingOverviewFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  GetBillingOverviewRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/billing"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref PaymentCognitoAuthorizer
+      Target: !Sub "integrations/${GetBillingOverviewIntegration}"
+
+  GetBillingOverviewPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetBillingOverviewFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  CreateSaasCheckoutFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-payment-${Stage}-createSaasCheckout
+      Handler: paymentservice/functions/createSaasCheckout/index.handler
+      Role: !GetAtt PaymentLambdaRole.Arn
+
+  CreateSaasCheckoutIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CreateSaasCheckoutFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  CreateSaasCheckoutRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/billing/checkout"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref PaymentCognitoAuthorizer
+      Target: !Sub "integrations/${CreateSaasCheckoutIntegration}"
+
+  CreateSaasCheckoutPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CreateSaasCheckoutFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  VerifySaasPaymentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-payment-${Stage}-verifySaasPayment
+      Handler: paymentservice/functions/verifySaasPayment/index.handler
+      Role: !GetAtt PaymentLambdaRole.Arn
+
+  VerifySaasPaymentIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${VerifySaasPaymentFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  VerifySaasPaymentRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/billing/verify"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref PaymentCognitoAuthorizer
+      Target: !Sub "integrations/${VerifySaasPaymentIntegration}"
+
+  VerifySaasPaymentPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref VerifySaasPaymentFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  CancelSaasSubscriptionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-payment-${Stage}-cancelSaasSubscription
+      Handler: paymentservice/functions/cancelSaasSubscription/index.handler
+      Role: !GetAtt PaymentLambdaRole.Arn
+
+  CancelSaasSubscriptionIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CancelSaasSubscriptionFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  CancelSaasSubscriptionRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/billing/cancel"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref PaymentCognitoAuthorizer
+      Target: !Sub "integrations/${CancelSaasSubscriptionIntegration}"
+
+  CancelSaasSubscriptionPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CancelSaasSubscriptionFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  RazorpayWebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-payment-${Stage}-razorpayWebhook
+      Handler: paymentservice/functions/razorpayWebhook/index.handler
+      Role: !GetAtt PaymentLambdaRole.Arn
+
+  RazorpayWebhookIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${RazorpayWebhookFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  RazorpayWebhookRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /webhooks/razorpay"
+      Target: !Sub "integrations/${RazorpayWebhookIntegration}"
+
+  RazorpayWebhookPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RazorpayWebhookFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  # --- Gym Member Fee Collection Ledger (Gated by active Basic subscription) ---
+
+  RecordMemberPaymentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-payment-${Stage}-recordMemberPayment
+      Handler: paymentservice/functions/recordMemberPayment/index.handler
+      Role: !GetAtt PaymentLambdaRole.Arn
+      Environment:
+        Variables:
+          ENFORCE_SAAS_SUBSCRIPTION: "true"
+
+  RecordMemberPaymentIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${RecordMemberPaymentFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  RecordMemberPaymentRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/member-payments"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref PaymentCognitoAuthorizer
+      Target: !Sub "integrations/${RecordMemberPaymentIntegration}"
+
+  RecordMemberPaymentPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RecordMemberPaymentFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  ListMemberPaymentsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-payment-${Stage}-listMemberPayments
+      Handler: paymentservice/functions/listMemberPayments/index.handler
+      Role: !GetAtt PaymentLambdaRole.Arn
+      Environment:
+        Variables:
+          ENFORCE_SAAS_SUBSCRIPTION: "true"
+
+  ListMemberPaymentsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ListMemberPaymentsFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  ListMemberPaymentsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "GET /gyms/{gymId}/member-payments"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref PaymentCognitoAuthorizer
+      Target: !Sub "integrations/${ListMemberPaymentsIntegration}"
+
+  ListMemberPaymentsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ListMemberPaymentsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+  VoidMemberPaymentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-payment-${Stage}-voidMemberPayment
+      Handler: paymentservice/functions/voidMemberPayment/index.handler
+      Role: !GetAtt PaymentLambdaRole.Arn
+      Environment:
+        Variables:
+          ENFORCE_SAAS_SUBSCRIPTION: "true"
+
+  VoidMemberPaymentIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${VoidMemberPaymentFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  VoidMemberPaymentRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/member-payments/{paymentId}/void"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref PaymentCognitoAuthorizer
+      Target: !Sub "integrations/${VoidMemberPaymentIntegration}"
+
+  VoidMemberPaymentPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref VoidMemberPaymentFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
+Outputs:
+  PaymentAuthorizerId:
+    Value: !Ref PaymentCognitoAuthorizer
+  RazorpayWebhookUrl:
+    Value: !Sub
+      - "https://${ApiId}.execute-api.${AWS::Region}.amazonaws.com/webhooks/razorpay"
+      - ApiId:
+          Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
