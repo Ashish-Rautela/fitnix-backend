@@ -40,8 +40,9 @@ export function createHandler({ docClient, secretsClient } = {}) {
     let gymRes;
     let paymentsRes;
     let catalog;
+    let gatewayConfig = null;
     try {
-      [gymRes, paymentsRes, catalog] = await Promise.all([
+      [gymRes, paymentsRes, catalog, gatewayConfig] = await Promise.all([
         db.send(
           new GetCommand({
             TableName: gymsTableName,
@@ -61,24 +62,21 @@ export function createHandler({ docClient, secretsClient } = {}) {
           })
         ),
         getPlansCatalog({ docClient: db, plansTableName }),
+        getRazorpayConfig({ secretsClient }).catch(() => null),
       ]);
     } catch (err) {
       throw mapDynamoError(err);
     }
 
-    let gatewayConfigured = false;
+    const gatewayConfigured = Boolean(gatewayConfig);
     let checkoutMode = 'ORDER';
-    try {
-      const config = await getRazorpayConfig({ secretsClient });
-      gatewayConfigured = true;
+    if (gatewayConfig) {
       const basicPlan = catalog.find((p) => p.planCode === 'BASIC');
       const usesSub = Boolean(
         basicPlan?.razorpayPlanId ||
-          (config.basicPlanId && basicPlan?.priceInr === 499)
+          (gatewayConfig.basicPlanId && basicPlan?.priceInr === 499)
       );
       checkoutMode = usesSub ? 'SUBSCRIPTION' : 'ORDER';
-    } catch {
-      gatewayConfigured = false;
     }
 
     const plans = catalog.map(({ razorpayPlanId, ...publicFields }) => publicFields);

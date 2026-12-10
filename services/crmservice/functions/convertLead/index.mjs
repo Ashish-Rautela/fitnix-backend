@@ -111,7 +111,16 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
 
     const now = new Date().toISOString();
     const memberId = generateId();
-    const defaultCreds = await resolveGymDefaultPassword({ docClient: db, gymsTableName, gymId });
+    const [defaultCreds, planRes] = await Promise.all([
+      resolveGymDefaultPassword({ docClient: db, gymsTableName, gymId }),
+      planId
+        ? db
+            .send(new GetCommand({ TableName: membersTableName, Key: keys.plan(gymId, planId) }))
+            .catch((err) => {
+              throw mapDynamoError(err);
+            })
+        : Promise.resolve(null),
+    ]);
 
     let memberItem = {
       ...keys.member(gymId, memberId),
@@ -164,15 +173,6 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
         body.startDate !== undefined && body.startDate !== null && body.startDate !== ''
           ? validateIsoDate(body.startDate, 'startDate')
           : now.slice(0, 10);
-
-      let planRes;
-      try {
-        planRes = await db.send(
-          new GetCommand({ TableName: membersTableName, Key: keys.plan(gymId, planId) })
-        );
-      } catch (err) {
-        throw mapDynamoError(err);
-      }
 
       const plan = planRes?.Item;
       if (!plan) {

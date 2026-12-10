@@ -106,14 +106,28 @@ export async function authorizeGymAccess({
     throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'userId and gymId are required');
   }
 
+  const shouldCheckSubscription =
+    requireActiveSubscription && process.env.ENFORCE_SAAS_SUBSCRIPTION === 'true';
+
   let result;
+  let gymRes;
   try {
-    result = await docClient.send(
-      new GetCommand({
-        TableName: usersTableName,
-        Key: keys.userGym(userId, gymId),
-      })
-    );
+    [result, gymRes] = await Promise.all([
+      docClient.send(
+        new GetCommand({
+          TableName: usersTableName,
+          Key: keys.userGym(userId, gymId),
+        })
+      ),
+      shouldCheckSubscription
+        ? docClient.send(
+            new GetCommand({
+              TableName: gymsTableName,
+              Key: keys.gymProfile(gymId),
+            })
+          )
+        : Promise.resolve(null),
+    ]);
   } catch (err) {
     throw mapDynamoError(err);
   }
@@ -135,8 +149,15 @@ export async function authorizeGymAccess({
     );
   }
 
-  if (requireActiveSubscription && process.env.ENFORCE_SAAS_SUBSCRIPTION === 'true') {
-    await authorizeActiveSubscription({ docClient, gymsTableName, gymId });
+  if (shouldCheckSubscription) {
+    const subscription = formatSaasSubscription(gymRes?.Item);
+    if (!subscription.hasActiveAccess) {
+      throw new AppError(
+        402,
+        ERROR_CODES.SUBSCRIPTION_REQUIRED,
+        'Active Deadlift Basic subscription (Rs. 499/mo) required to access workspace features.'
+      );
+    }
   }
 
   return membership;

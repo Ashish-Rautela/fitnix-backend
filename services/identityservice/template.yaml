@@ -183,6 +183,7 @@ Resources:
           - DELETE
           - OPTIONS
         AllowCredentials: false
+        MaxAge: 86400
       Auth:
         Authorizers:
           CognitoJwtAuthorizer:

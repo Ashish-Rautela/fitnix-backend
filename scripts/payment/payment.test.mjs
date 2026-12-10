@@ -840,3 +840,80 @@ test('editing subscriptionStatus directly on GymsTable (ACTIVE, PENDING, EXPIRED
     delete process.env.ENFORCE_SAAS_SUBSCRIPTION;
   }
 });
+
+test('authorizeGymAccess fetches user membership and gym profile concurrently and enforces 403 before 402', async () => {
+  process.env.ENFORCE_SAAS_SUBSCRIPTION = 'true';
+  try {
+    const startedReads = [];
+    let releaseReads;
+    const gate = new Promise((resolve) => {
+      releaseReads = resolve;
+    });
+
+    const concurrentDb = {
+      async send(command) {
+        if (command?.constructor?.name === 'GetCommand') {
+          const key = `${command.input.Key.PK}|${command.input.Key.SK}`;
+          startedReads.push(key);
+          if (startedReads.length === 2) {
+            releaseReads();
+          }
+          // Wait until both GetCommands are dispatched before resolving either
+          await gate;
+          if (key === 'USER#user-1|GYM#gym-1') {
+            return {
+              Item: {
+                PK: 'USER#user-1',
+                SK: 'GYM#gym-1',
+                userId: 'user-1',
+                gymId: 'gym-1',
+                role: ROLES.OWNER,
+                status: 'ACTIVE',
+              },
+            };
+          }
+          if (key === 'GYM#gym-1|PROFILE') {
+            return {
+              Item: {
+                PK: 'GYM#gym-1',
+                SK: 'PROFILE',
+                gymId: 'gym-1',
+                subscriptionStatus: 'ACTIVE',
+              },
+            };
+          }
+        }
+        return {};
+      },
+    };
+
+    let timeoutId;
+    const access = await Promise.race([
+      authorizeGymAccess({ docClient: concurrentDb, userId: 'user-1', gymId: 'gym-1' }),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('Sequential reads detected')), 250);
+      }),
+    ]).finally(() => clearTimeout(timeoutId));
+    assert.equal(access.role, ROLES.OWNER);
+    assert.deepEqual(startedReads.sort(), ['GYM#gym-1|PROFILE', 'USER#user-1|GYM#gym-1']);
+
+    const unauthorizedDb = {
+      async send(command) {
+        if (command?.constructor?.name === 'GetCommand') {
+          const key = `${command.input.Key.PK}|${command.input.Key.SK}`;
+          if (key === 'GYM#gym-1|PROFILE') {
+            return { Item: { PK: 'GYM#gym-1', SK: 'PROFILE', gymId: 'gym-1', subscriptionStatus: 'NONE' } };
+          }
+          return { Item: undefined };
+        }
+        return {};
+      },
+    };
+    await assert.rejects(
+      () => authorizeGymAccess({ docClient: unauthorizedDb, userId: 'stranger', gymId: 'gym-1' }),
+      (err) => err.statusCode === 403
+    );
+  } finally {
+    delete process.env.ENFORCE_SAAS_SUBSCRIPTION;
+  }
+});
