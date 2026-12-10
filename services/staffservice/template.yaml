@@ -133,6 +133,24 @@ Resources:
         Audience:
           - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
 
+  StaffJwtAuthorizerV2:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      AuthorizerType: JWT
+      IdentitySource:
+        - "$request.header.Authorization"
+      Name: !Sub fitnix-staffservice-${Stage}-jwt-v2
+      JwtConfiguration:
+        Issuer:
+          Fn::Sub:
+            - "https://cognito-idp.${AWS::Region}.amazonaws.com/${PoolId}"
+            - PoolId:
+                Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolId"
+        Audience:
+          - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+
   CreateStaffFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -194,7 +212,7 @@ Resources:
         Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
       RouteKey: "POST /gyms/{gymId}/staff/import"
       AuthorizationType: JWT
-      AuthorizerId: !Ref StaffCognitoAuthorizer
+      AuthorizerId: !Ref StaffJwtAuthorizerV2
       Target: !Sub "integrations/${ImportStaffIntegration}"
 
   ImportStaffPermission:

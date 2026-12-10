@@ -26,9 +26,17 @@ test('loadSatelliteServiceSpecs parses all 6 satellite SAM templates cleanly', (
   assert.equal(routesByKey.get('GET /gyms/{gymId}')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('GET /gyms/{gymId}/members')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('POST /gyms/{gymId}/members/import')?.authorizationType, 'JWT');
+  assert.equal(
+    routesByKey.get('POST /gyms/{gymId}/members/import')?.authorizerName,
+    'fitnix-memberservice-dev-jwt-v2'
+  );
   assert.equal(routesByKey.get('POST /member/auth/login')?.authorizationType, 'NONE');
   assert.equal(routesByKey.get('GET /member/me')?.authorizationType, 'NONE');
   assert.equal(routesByKey.get('POST /gyms/{gymId}/staff/import')?.authorizationType, 'JWT');
+  assert.equal(
+    routesByKey.get('POST /gyms/{gymId}/staff/import')?.authorizerName,
+    'fitnix-staffservice-dev-jwt-v2'
+  );
   assert.equal(routesByKey.get('GET /staff/invites')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('GET /gyms/{gymId}/leads')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('GET /gyms/{gymId}/attendance')?.authorizationType, 'JWT');
@@ -142,7 +150,10 @@ test('syncHttpApiRoutes restores wiped cross-stack routes and is idempotent on r
     awsClient: mockAws,
   });
 
-  assert.equal(firstSummary.createdAuthorizers, SATELLITE_SERVICES.length);
+  const expectedAuthorizers = new Set(
+    serviceSpecs.flatMap((s) => s.authorizers.map((a) => a.name))
+  ).size;
+  assert.equal(firstSummary.createdAuthorizers, expectedAuthorizers);
   assert.equal(firstSummary.createdRoutes, firstSummary.totalDesiredRoutes);
   assert.equal(firstSummary.updatedRoutes, 0);
 

@@ -138,6 +138,24 @@ Resources:
         Audience:
           - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
 
+  MembersJwtAuthorizerV2:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      AuthorizerType: JWT
+      IdentitySource:
+        - "$request.header.Authorization"
+      Name: !Sub fitnix-memberservice-${Stage}-jwt-v2
+      JwtConfiguration:
+        Issuer:
+          Fn::Sub:
+            - "https://cognito-idp.${AWS::Region}.amazonaws.com/${PoolId}"
+            - PoolId:
+                Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolId"
+        Audience:
+          - Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-UserPoolClientId"
+
   # --- Member CRUD + Plan Assignment ---
 
   CreateMemberFunction:
@@ -201,7 +219,7 @@ Resources:
         Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
       RouteKey: "POST /gyms/{gymId}/members/import"
       AuthorizationType: JWT
-      AuthorizerId: !Ref MembersCognitoAuthorizer
+      AuthorizerId: !Ref MembersJwtAuthorizerV2
       Target: !Sub "integrations/${ImportMembersIntegration}"
 
   ImportMembersPermission:
