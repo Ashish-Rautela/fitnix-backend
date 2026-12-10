@@ -42,6 +42,16 @@ function splitUrls(raw, options = {}) {
   ];
 }
 
+const MAX_DEPLOY_DOMAINS = 10;
+
+function mapExtraSlots(values, prefix) {
+  const result = {};
+  for (let slot = 2; slot <= MAX_DEPLOY_DOMAINS; slot += 1) {
+    result[`${prefix}_${slot}`] = values[slot - 1] || 'NONE';
+  }
+  return result;
+}
+
 export function resolveDeployCorsParams({
   stage = 'dev',
   rawCorsAllowedOrigin = '',
@@ -50,9 +60,14 @@ export function resolveDeployCorsParams({
 } = {}) {
   const rawOrigins = splitUrls(rawCorsAllowedOrigin, { originOnly: true });
   const nonLocalOrigins = rawOrigins.filter((u) => u !== 'http://localhost:5173');
-  const origins = (nonLocalOrigins.length > 0 ? nonLocalOrigins : rawOrigins).slice(0, 5);
+  const origins = nonLocalOrigins.length > 0 ? nonLocalOrigins : rawOrigins;
   if (origins.length === 0) {
     origins.push('https://app.example.com');
+  }
+  if (origins.length > MAX_DEPLOY_DOMAINS) {
+    throw new Error(
+      `CORS_ALLOWED_ORIGIN supports at most ${MAX_DEPLOY_DOMAINS} non-localhost origins (got ${origins.length}).`
+    );
   }
 
   const includeLocalhost =
@@ -63,34 +78,32 @@ export function resolveDeployCorsParams({
   const rawCallbacks = splitUrls(rawOAuthCallbackUrl).filter(
     (u) => u !== 'http://localhost:5173/auth/callback'
   );
-  const callbacks = [...new Set([...rawCallbacks, ...origins.map((o) => `${o}/auth/callback`)])].slice(
-    0,
-    5
-  );
+  const callbacks = [...new Set([...rawCallbacks, ...origins.map((o) => `${o}/auth/callback`)])];
+  if (callbacks.length > MAX_DEPLOY_DOMAINS) {
+    throw new Error(
+      `OAuth callback URLs support at most ${MAX_DEPLOY_DOMAINS} entries (got ${callbacks.length}).`
+    );
+  }
 
   const rawLogouts = splitUrls(rawOAuthLogoutUrl, { originOnly: true }).filter(
     (u) => u !== 'http://localhost:5173'
   );
-  const logouts = [...new Set([...rawLogouts, ...origins])].slice(0, 5);
+  const logouts = [...new Set([...rawLogouts, ...origins])];
+  if (logouts.length > MAX_DEPLOY_DOMAINS) {
+    throw new Error(
+      `OAuth logout URLs support at most ${MAX_DEPLOY_DOMAINS} entries (got ${logouts.length}).`
+    );
+  }
 
   return {
     FRONTEND_ORIGIN: origins[0],
-    EXTRA_ORIGIN_2: origins[1] || 'NONE',
-    EXTRA_ORIGIN_3: origins[2] || 'NONE',
-    EXTRA_ORIGIN_4: origins[3] || 'NONE',
-    EXTRA_ORIGIN_5: origins[4] || 'NONE',
+    ...mapExtraSlots(origins, 'EXTRA_ORIGIN'),
     EXTRA_CORS_ORIGINS: origins.slice(1).join('|') || 'NONE',
     INCLUDE_LOCALHOST: includeLocalhost,
     CALLBACK_URL: callbacks[0],
-    CALLBACK_URL_2: callbacks[1] || 'NONE',
-    CALLBACK_URL_3: callbacks[2] || 'NONE',
-    CALLBACK_URL_4: callbacks[3] || 'NONE',
-    CALLBACK_URL_5: callbacks[4] || 'NONE',
+    ...mapExtraSlots(callbacks, 'CALLBACK_URL'),
     LOGOUT_URL: logouts[0],
-    LOGOUT_URL_2: logouts[1] || 'NONE',
-    LOGOUT_URL_3: logouts[2] || 'NONE',
-    LOGOUT_URL_4: logouts[3] || 'NONE',
-    LOGOUT_URL_5: logouts[4] || 'NONE',
+    ...mapExtraSlots(logouts, 'LOGOUT_URL'),
   };
 }
 

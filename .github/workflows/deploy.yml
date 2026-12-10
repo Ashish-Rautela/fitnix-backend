@@ -161,17 +161,32 @@ jobs:
               "ExtraOrigin3=${EXTRA_ORIGIN_3}" \
               "ExtraOrigin4=${EXTRA_ORIGIN_4}" \
               "ExtraOrigin5=${EXTRA_ORIGIN_5}" \
+              "ExtraOrigin6=${EXTRA_ORIGIN_6}" \
+              "ExtraOrigin7=${EXTRA_ORIGIN_7}" \
+              "ExtraOrigin8=${EXTRA_ORIGIN_8}" \
+              "ExtraOrigin9=${EXTRA_ORIGIN_9}" \
+              "ExtraOrigin10=${EXTRA_ORIGIN_10}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "OAuthCallbackUrl=${CALLBACK_URL}" \
               "OAuthCallbackUrl2=${CALLBACK_URL_2}" \
               "OAuthCallbackUrl3=${CALLBACK_URL_3}" \
               "OAuthCallbackUrl4=${CALLBACK_URL_4}" \
               "OAuthCallbackUrl5=${CALLBACK_URL_5}" \
+              "OAuthCallbackUrl6=${CALLBACK_URL_6}" \
+              "OAuthCallbackUrl7=${CALLBACK_URL_7}" \
+              "OAuthCallbackUrl8=${CALLBACK_URL_8}" \
+              "OAuthCallbackUrl9=${CALLBACK_URL_9}" \
+              "OAuthCallbackUrl10=${CALLBACK_URL_10}" \
               "OAuthLogoutUrl=${LOGOUT_URL}" \
               "OAuthLogoutUrl2=${LOGOUT_URL_2}" \
               "OAuthLogoutUrl3=${LOGOUT_URL_3}" \
               "OAuthLogoutUrl4=${LOGOUT_URL_4}" \
               "OAuthLogoutUrl5=${LOGOUT_URL_5}" \
+              "OAuthLogoutUrl6=${LOGOUT_URL_6}" \
+              "OAuthLogoutUrl7=${LOGOUT_URL_7}" \
+              "OAuthLogoutUrl8=${LOGOUT_URL_8}" \
+              "OAuthLogoutUrl9=${LOGOUT_URL_9}" \
+              "OAuthLogoutUrl10=${LOGOUT_URL_10}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset

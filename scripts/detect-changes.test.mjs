@@ -165,4 +165,31 @@ test('resolveDeployCorsParams splits multi-origin CORS/OAuth URLs cleanly with N
   assert.equal(repaired.FRONTEND_ORIGIN, 'https://localhost:5173');
   assert.equal(repaired.EXTRA_ORIGIN_2, 'https://gymfitnix.in');
   assert.equal(repaired.CALLBACK_URL_2, 'https://gymfitnix.in/auth/callback');
+
+  const sixDomains = resolveDeployCorsParams({
+    stage: 'dev',
+    rawCorsAllowedOrigin: [
+      'https://gymfitnix.in',
+      'https://fitnix-frontend.amplify.app',
+      'https://fitnix.ashishrautela.in',
+      'https://deadlift.in',
+      'https://www.deadlift.in',
+      'https://www.gymfitnix.in',
+    ].join(','),
+  });
+  assert.equal(sixDomains.EXTRA_ORIGIN_6, 'https://www.gymfitnix.in');
+  assert.equal(sixDomains.CALLBACK_URL_4, 'https://deadlift.in/auth/callback');
+  assert.equal(sixDomains.CALLBACK_URL_5, 'https://www.deadlift.in/auth/callback');
+  assert.equal(sixDomains.CALLBACK_URL_6, 'https://www.gymfitnix.in/auth/callback');
+  assert.equal(sixDomains.EXTRA_ORIGIN_7, 'NONE');
+  assert.equal(sixDomains.LOGOUT_URL_6, 'https://www.gymfitnix.in');
+
+  assert.throws(
+    () =>
+      resolveDeployCorsParams({
+        stage: 'dev',
+        rawCorsAllowedOrigin: Array.from({ length: 11 }, (_, i) => `https://d${i}.deadlift.in`).join(','),
+      }),
+    /at most 10/
+  );
 });

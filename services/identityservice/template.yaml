@@ -40,6 +40,21 @@ Parameters:
   ExtraOrigin5:
     Type: String
     Default: NONE
+  ExtraOrigin6:
+    Type: String
+    Default: NONE
+  ExtraOrigin7:
+    Type: String
+    Default: NONE
+  ExtraOrigin8:
+    Type: String
+    Default: NONE
+  ExtraOrigin9:
+    Type: String
+    Default: NONE
+  ExtraOrigin10:
+    Type: String
+    Default: NONE
   ExtraCorsOrigins:
     Type: String
     Default: NONE
@@ -58,6 +73,21 @@ Parameters:
   OAuthCallbackUrl5:
     Type: String
     Default: NONE
+  OAuthCallbackUrl6:
+    Type: String
+    Default: NONE
+  OAuthCallbackUrl7:
+    Type: String
+    Default: NONE
+  OAuthCallbackUrl8:
+    Type: String
+    Default: NONE
+  OAuthCallbackUrl9:
+    Type: String
+    Default: NONE
+  OAuthCallbackUrl10:
+    Type: String
+    Default: NONE
   OAuthLogoutUrl:
     Type: String
     Default: https://app.example.com
@@ -73,6 +103,21 @@ Parameters:
   OAuthLogoutUrl5:
     Type: String
     Default: NONE
+  OAuthLogoutUrl6:
+    Type: String
+    Default: NONE
+  OAuthLogoutUrl7:
+    Type: String
+    Default: NONE
+  OAuthLogoutUrl8:
+    Type: String
+    Default: NONE
+  OAuthLogoutUrl9:
+    Type: String
+    Default: NONE
+  OAuthLogoutUrl10:
+    Type: String
+    Default: NONE
   IncludeLocalhost:
     Type: String
     AllowedValues:
@@ -86,15 +131,30 @@ Conditions:
   HasExtraOrigin3: !And [!Not [!Equals [!Ref ExtraOrigin3, "NONE"]], !Not [!Equals [!Ref ExtraOrigin3, ""]]]
   HasExtraOrigin4: !And [!Not [!Equals [!Ref ExtraOrigin4, "NONE"]], !Not [!Equals [!Ref ExtraOrigin4, ""]]]
   HasExtraOrigin5: !And [!Not [!Equals [!Ref ExtraOrigin5, "NONE"]], !Not [!Equals [!Ref ExtraOrigin5, ""]]]
+  HasExtraOrigin6: !And [!Not [!Equals [!Ref ExtraOrigin6, "NONE"]], !Not [!Equals [!Ref ExtraOrigin6, ""]]]
+  HasExtraOrigin7: !And [!Not [!Equals [!Ref ExtraOrigin7, "NONE"]], !Not [!Equals [!Ref ExtraOrigin7, ""]]]
+  HasExtraOrigin8: !And [!Not [!Equals [!Ref ExtraOrigin8, "NONE"]], !Not [!Equals [!Ref ExtraOrigin8, ""]]]
+  HasExtraOrigin9: !And [!Not [!Equals [!Ref ExtraOrigin9, "NONE"]], !Not [!Equals [!Ref ExtraOrigin9, ""]]]
+  HasExtraOrigin10: !And [!Not [!Equals [!Ref ExtraOrigin10, "NONE"]], !Not [!Equals [!Ref ExtraOrigin10, ""]]]
   HasExtraCorsOrigins: !And [!Not [!Equals [!Ref ExtraCorsOrigins, "NONE"]], !Not [!Equals [!Ref ExtraCorsOrigins, ""]]]
   HasCallbackUrl2: !And [!Not [!Equals [!Ref OAuthCallbackUrl2, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl2, ""]]]
   HasCallbackUrl3: !And [!Not [!Equals [!Ref OAuthCallbackUrl3, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl3, ""]]]
   HasCallbackUrl4: !And [!Not [!Equals [!Ref OAuthCallbackUrl4, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl4, ""]]]
   HasCallbackUrl5: !And [!Not [!Equals [!Ref OAuthCallbackUrl5, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl5, ""]]]
+  HasCallbackUrl6: !And [!Not [!Equals [!Ref OAuthCallbackUrl6, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl6, ""]]]
+  HasCallbackUrl7: !And [!Not [!Equals [!Ref OAuthCallbackUrl7, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl7, ""]]]
+  HasCallbackUrl8: !And [!Not [!Equals [!Ref OAuthCallbackUrl8, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl8, ""]]]
+  HasCallbackUrl9: !And [!Not [!Equals [!Ref OAuthCallbackUrl9, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl9, ""]]]
+  HasCallbackUrl10: !And [!Not [!Equals [!Ref OAuthCallbackUrl10, "NONE"]], !Not [!Equals [!Ref OAuthCallbackUrl10, ""]]]
   HasLogoutUrl2: !And [!Not [!Equals [!Ref OAuthLogoutUrl2, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl2, ""]]]
   HasLogoutUrl3: !And [!Not [!Equals [!Ref OAuthLogoutUrl3, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl3, ""]]]
   HasLogoutUrl4: !And [!Not [!Equals [!Ref OAuthLogoutUrl4, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl4, ""]]]
   HasLogoutUrl5: !And [!Not [!Equals [!Ref OAuthLogoutUrl5, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl5, ""]]]
+  HasLogoutUrl6: !And [!Not [!Equals [!Ref OAuthLogoutUrl6, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl6, ""]]]
+  HasLogoutUrl7: !And [!Not [!Equals [!Ref OAuthLogoutUrl7, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl7, ""]]]
+  HasLogoutUrl8: !And [!Not [!Equals [!Ref OAuthLogoutUrl8, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl8, ""]]]
+  HasLogoutUrl9: !And [!Not [!Equals [!Ref OAuthLogoutUrl9, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl9, ""]]]
+  HasLogoutUrl10: !And [!Not [!Equals [!Ref OAuthLogoutUrl10, "NONE"]], !Not [!Equals [!Ref OAuthLogoutUrl10, ""]]]
 
 Globals:
   Function:
@@ -170,6 +230,11 @@ Resources:
           - !If [HasExtraOrigin3, !Ref ExtraOrigin3, !Ref "AWS::NoValue"]
           - !If [HasExtraOrigin4, !Ref ExtraOrigin4, !Ref "AWS::NoValue"]
           - !If [HasExtraOrigin5, !Ref ExtraOrigin5, !Ref "AWS::NoValue"]
+          - !If [HasExtraOrigin6, !Ref ExtraOrigin6, !Ref "AWS::NoValue"]
+          - !If [HasExtraOrigin7, !Ref ExtraOrigin7, !Ref "AWS::NoValue"]
+          - !If [HasExtraOrigin8, !Ref ExtraOrigin8, !Ref "AWS::NoValue"]
+          - !If [HasExtraOrigin9, !Ref ExtraOrigin9, !Ref "AWS::NoValue"]
+          - !If [HasExtraOrigin10, !Ref ExtraOrigin10, !Ref "AWS::NoValue"]
           - !If [AllowLocalhost, "http://localhost:5173", !Ref "AWS::NoValue"]
         AllowHeaders:
           - Content-Type
@@ -275,6 +340,11 @@ Resources:
         - !If [HasCallbackUrl3, !Ref OAuthCallbackUrl3, !Ref "AWS::NoValue"]
         - !If [HasCallbackUrl4, !Ref OAuthCallbackUrl4, !Ref "AWS::NoValue"]
         - !If [HasCallbackUrl5, !Ref OAuthCallbackUrl5, !Ref "AWS::NoValue"]
+        - !If [HasCallbackUrl6, !Ref OAuthCallbackUrl6, !Ref "AWS::NoValue"]
+        - !If [HasCallbackUrl7, !Ref OAuthCallbackUrl7, !Ref "AWS::NoValue"]
+        - !If [HasCallbackUrl8, !Ref OAuthCallbackUrl8, !Ref "AWS::NoValue"]
+        - !If [HasCallbackUrl9, !Ref OAuthCallbackUrl9, !Ref "AWS::NoValue"]
+        - !If [HasCallbackUrl10, !Ref OAuthCallbackUrl10, !Ref "AWS::NoValue"]
         - !If [AllowLocalhost, "http://localhost:5173/auth/callback", !Ref "AWS::NoValue"]
       LogoutURLs:
         - !Ref OAuthLogoutUrl
@@ -282,6 +352,11 @@ Resources:
         - !If [HasLogoutUrl3, !Ref OAuthLogoutUrl3, !Ref "AWS::NoValue"]
         - !If [HasLogoutUrl4, !Ref OAuthLogoutUrl4, !Ref "AWS::NoValue"]
         - !If [HasLogoutUrl5, !Ref OAuthLogoutUrl5, !Ref "AWS::NoValue"]
+        - !If [HasLogoutUrl6, !Ref OAuthLogoutUrl6, !Ref "AWS::NoValue"]
+        - !If [HasLogoutUrl7, !Ref OAuthLogoutUrl7, !Ref "AWS::NoValue"]
+        - !If [HasLogoutUrl8, !Ref OAuthLogoutUrl8, !Ref "AWS::NoValue"]
+        - !If [HasLogoutUrl9, !Ref OAuthLogoutUrl9, !Ref "AWS::NoValue"]
+        - !If [HasLogoutUrl10, !Ref OAuthLogoutUrl10, !Ref "AWS::NoValue"]
         - !If [AllowLocalhost, "http://localhost:5173", !Ref "AWS::NoValue"]
       ExplicitAuthFlows:
         - ALLOW_USER_PASSWORD_AUTH
