@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROLES, STATUS } from '../../services/_shared/constants/roles.mjs';
 import { createHandler as createStaffHandler } from '../../services/staffservice/functions/createStaff/index.mjs';
+import { createHandler as importStaffHandler } from '../../services/staffservice/functions/importStaff/index.mjs';
 import { createHandler as listStaffHandler } from '../../services/staffservice/functions/listStaff/index.mjs';
 import { createHandler as getStaffHandler } from '../../services/staffservice/functions/getStaff/index.mjs';
 import { createHandler as updateStaffHandler } from '../../services/staffservice/functions/updateStaff/index.mjs';
@@ -227,9 +228,9 @@ test('staffservice template.yaml has valid SAM structure and no forbidden folder
   assert.match(tpl, /fitnix-identityservice-\$\{Stage\}-HttpApiId/);
 
   const handlers = [...tpl.matchAll(/Handler:\s*(staffservice\/functions\/[^\s]+)/g)];
-  assert.equal(handlers.length, 6);
+  assert.equal(handlers.length, 7);
   const routeCount = [...tpl.matchAll(/Type:\s*AWS::ApiGatewayV2::Route\b/g)].length;
-  assert.equal(routeCount, 7);
+  assert.equal(routeCount, 8);
 
   for (const [, ref] of handlers) {
     const fileRel = ref.replace(/^staffservice\//, '').replace(/\.handler$/, '.mjs');
@@ -238,4 +239,79 @@ test('staffservice template.yaml has valid SAM structure and no forbidden folder
   for (const forbidden of ['domain', 'repositories', 'schemas', 'services', 'controllers', 'tests']) {
     assert.equal(existsSync(join(STAFF_DIR, forbidden)), false, `Forbidden folder: ${forbidden}`);
   }
+});
+
+test('importStaff validates role escalation, deduplicates phones/invites, and stores valid records atomically', async () => {
+  const store = new Map([
+    ['GYM#gym-1|PROFILE', { PK: 'GYM#gym-1', SK: 'PROFILE', gymId: 'gym-1', gymName: 'Deadlift Core', status: STATUS.ACTIVE }],
+    ['USER#owner-1|GYM#gym-1', { PK: 'USER#owner-1', SK: 'GYM#gym-1', userId: 'owner-1', gymId: 'gym-1', role: ROLES.OWNER, status: STATUS.ACTIVE }],
+    ['USER#admin-1|GYM#gym-1', { PK: 'USER#admin-1', SK: 'GYM#gym-1', userId: 'admin-1', gymId: 'gym-1', role: ROLES.ADMIN, status: STATUS.ACTIVE }],
+    ['USER#mgr-1|GYM#gym-1', { PK: 'USER#mgr-1', SK: 'GYM#gym-1', userId: 'mgr-1', gymId: 'gym-1', role: ROLES.MANAGER, status: STATUS.ACTIVE }],
+    ['GYM#gym-1|STAFF_INVITE#existing@fitnix.com', { PK: 'GYM#gym-1', SK: 'STAFF_INVITE#existing@fitnix.com', entityType: 'STAFF_INVITE', email: 'existing@fitnix.com', status: 'PENDING' }],
+  ]);
+
+  const db = {
+    send: async (cmd) => {
+      const name = cmd.constructor.name;
+      if (name === 'GetCommand') {
+        return { Item: store.get(`${cmd.input.Key.PK}|${cmd.input.Key.SK}`) };
+      }
+      if (name === 'QueryCommand') {
+        const prefix = cmd.input.ExpressionAttributeValues[':prefix'];
+        return {
+          Items: [...store.values()].filter((it) => it.PK === 'GYM#gym-1' && it.SK?.startsWith(prefix)),
+        };
+      }
+      if (name === 'PutCommand') {
+        store.set(`${cmd.input.Item.PK}|${cmd.input.Item.SK}`, cmd.input.Item);
+        return {};
+      }
+      if (name === 'TransactWriteCommand') {
+        for (const t of cmd.input.TransactItems) {
+          if (t.Put) store.set(`${t.Put.Item.PK}|${t.Put.Item.SK}`, t.Put.Item);
+        }
+        return {};
+      }
+      return {};
+    },
+  };
+
+  let seq = 0;
+  const handler = importStaffHandler({ docClient: db, generateId: () => `st-${++seq}` });
+
+  const mgrRes = await handler(
+    authEvent({
+      userId: 'mgr-1',
+      gymId: 'gym-1',
+      method: 'POST',
+      body: { staff: [{ fullName: 'Coach Raj', phone: '9876543210', role: 'TRAINER', grantAccess: false }] },
+    })
+  );
+  assert.equal(mgrRes.statusCode, 403);
+
+  const adminRes = await handler(
+    authEvent({
+      userId: 'admin-1',
+      gymId: 'gym-1',
+      method: 'POST',
+      body: {
+        skipDuplicates: true,
+        staff: [
+          { rowIndex: 2, fullName: 'Admin Escalate', phone: '9800000001', role: 'ADMIN', email: 'a@fitnix.com' },
+          { rowIndex: 3, fullName: 'Coach Arjun', phone: '9800000002', role: 'TRAINER', email: 'arjun@fitnix.com', salary: 30000 },
+          { rowIndex: 4, fullName: 'Existing Invite', phone: '9800000003', role: 'STAFF', email: 'existing@fitnix.com' },
+          { rowIndex: 5, fullName: 'Front Desk Maya', phone: '9800000004', role: 'STAFF', grantAccess: false },
+          { rowIndex: 6, fullName: 'Dup Phone', phone: '9800000002', role: 'STAFF', grantAccess: false },
+        ],
+      },
+    })
+  );
+  assert.equal(adminRes.statusCode, 200);
+  const summary = parseBody(adminRes).data;
+  assert.equal(summary.createdCount, 2);
+  assert.equal(summary.skippedCount, 2);
+  assert.equal(summary.failedCount, 1);
+  assert.equal(summary.errors[0].rowIndex, 2);
+  assert.equal(store.get('GYM#gym-1|STAFF_INVITE#arjun@fitnix.com')?.staffId, 'st-1');
+  assert.equal(summary.staff[1].inviteStatus, 'DIRECTORY_ONLY');
 });

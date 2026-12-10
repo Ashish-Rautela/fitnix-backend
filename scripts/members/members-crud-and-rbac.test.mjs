@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ROLES, STATUS, MEMBERSHIP_STATUS } from '../../services/_shared/constants/roles.mjs';
 import { createHandler as createMemberHandler } from '../../services/memberservice/functions/createMember/index.mjs';
+import { createHandler as importMembersHandler } from '../../services/memberservice/functions/importMembers/index.mjs';
 import { createHandler as listMembersHandler } from '../../services/memberservice/functions/listMembers/index.mjs';
 import { createHandler as getMemberHandler } from '../../services/memberservice/functions/getMember/index.mjs';
 import { createHandler as updateMemberHandler } from '../../services/memberservice/functions/updateMember/index.mjs';
@@ -403,4 +404,81 @@ test('getMember includes membershipHistory sorted newest-first alongside formatt
   assert.equal(data.member.memberId, 'mem-1');
   assert.equal(data.membershipHistory.length, 2);
   assert.equal(data.membershipHistory[0].assignmentId, 'a2');
+});
+
+test('importMembers enforces RBAC, resolves defaults/plans once, skips duplicates, and isolates row errors', async () => {
+  const store = new Map([
+    ['USER#staff-1|GYM#gym-1', { PK: 'USER#staff-1', SK: 'GYM#gym-1', gymId: 'gym-1', role: ROLES.STAFF, status: STATUS.ACTIVE }],
+    ['USER#owner-1|GYM#gym-1', { PK: 'USER#owner-1', SK: 'GYM#gym-1', gymId: 'gym-1', role: ROLES.OWNER, status: STATUS.ACTIVE }],
+    ['GYM#gym-1|PROFILE', { PK: 'GYM#gym-1', SK: 'PROFILE', gymId: 'gym-1', gymName: 'Deadlift Studio' }],
+    ['GYM#gym-1|PLAN#plan-monthly', { PK: 'GYM#gym-1', SK: 'PLAN#plan-monthly', planId: 'plan-monthly', name: 'Monthly', durationDays: 30, price: 1500, currency: 'INR', status: STATUS.ACTIVE }],
+    ['GYM#gym-1|MEMBER#existing-1', { PK: 'GYM#gym-1', SK: 'MEMBER#existing-1', memberId: 'existing-1', gymId: 'gym-1', fullName: 'Existing', phone: '+91 90000 00001', status: STATUS.ACTIVE }],
+  ]);
+
+  let profileReads = 0;
+  const db = {
+    send: async (cmd) => {
+      const name = cmd.constructor.name;
+      if (name === 'GetCommand') {
+        const key = `${cmd.input.Key.PK}|${cmd.input.Key.SK}`;
+        if (key === 'GYM#gym-1|PROFILE') profileReads += 1;
+        return { Item: store.get(key) };
+      }
+      if (name === 'QueryCommand') {
+        return {
+          Items: [...store.values()].filter((it) => it.PK === 'GYM#gym-1' && it.SK?.startsWith('MEMBER#')),
+        };
+      }
+      if (name === 'PutCommand') {
+        store.set(`${cmd.input.Item.PK}|${cmd.input.Item.SK}`, cmd.input.Item);
+        return {};
+      }
+      if (name === 'TransactWriteCommand') {
+        for (const item of cmd.input.TransactItems) {
+          if (item.Put) store.set(`${item.Put.Item.PK}|${item.Put.Item.SK}`, item.Put.Item);
+        }
+        return {};
+      }
+      return {};
+    },
+  };
+
+  let idSeq = 0;
+  const handler = importMembersHandler({ docClient: db, generateId: () => `imp-${++idSeq}` });
+
+  const emptyRes = await handler(makeEvent({ userId: 'owner-1', body: { members: [] } }));
+  assert.equal(emptyRes.statusCode, 400);
+
+  const staffEscalate = await handler(
+    makeEvent({
+      userId: 'staff-1',
+      body: { members: [{ fullName: 'Asha Verma', phone: '9876543210', allowMultipleCheckins: true }] },
+    })
+  );
+  assert.equal(staffEscalate.statusCode, 403);
+
+  const batchRes = await handler(
+    makeEvent({
+      userId: 'owner-1',
+      body: {
+        skipDuplicates: true,
+        members: [
+          { rowIndex: 2, fullName: 'Riya Kapoor', phone: '+91 98111 22334', gender: 'FEMALE', planId: 'plan-monthly', startDate: '2026-12-01' },
+          { rowIndex: 3, fullName: 'Existing Dup', phone: '9000000001' },
+          { rowIndex: 4, fullName: 'Infile Dup', phone: '9811122334' },
+          { rowIndex: 5, fullName: 'Bad Phone Row', phone: '12' },
+          { rowIndex: 6, fullName: 'Kabir Gill', phone: '+91 98222 33445', allowMultipleCheckins: true },
+        ],
+      },
+    })
+  );
+  assert.equal(batchRes.statusCode, 200);
+  const summary = parseBody(batchRes).data;
+  assert.equal(summary.createdCount, 2);
+  assert.equal(summary.skippedCount, 2);
+  assert.equal(summary.failedCount, 1);
+  assert.equal(summary.errors[0].rowIndex, 5);
+  assert.equal(summary.members[0].currentPlanName, 'Monthly');
+  assert.equal(summary.members[1].allowMultipleCheckins, true);
+  assert.equal(profileReads, 1);
 });

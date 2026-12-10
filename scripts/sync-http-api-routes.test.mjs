@@ -25,8 +25,10 @@ test('loadSatelliteServiceSpecs parses all 6 satellite SAM templates cleanly', (
 
   assert.equal(routesByKey.get('GET /gyms/{gymId}')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('GET /gyms/{gymId}/members')?.authorizationType, 'JWT');
+  assert.equal(routesByKey.get('POST /gyms/{gymId}/members/import')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('POST /member/auth/login')?.authorizationType, 'NONE');
   assert.equal(routesByKey.get('GET /member/me')?.authorizationType, 'NONE');
+  assert.equal(routesByKey.get('POST /gyms/{gymId}/staff/import')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('GET /staff/invites')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('GET /gyms/{gymId}/leads')?.authorizationType, 'JWT');
   assert.equal(routesByKey.get('GET /gyms/{gymId}/attendance')?.authorizationType, 'JWT');

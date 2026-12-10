@@ -178,6 +178,44 @@ Resources:
           - ApiId:
               Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
 
+  ImportMembersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fitnix-members-${Stage}-importMembers
+      Handler: memberservice/functions/importMembers/index.handler
+      Role: !GetAtt MembersLambdaRole.Arn
+
+  ImportMembersIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ImportMembersFunction.Arn}/invocations
+      PayloadFormatVersion: "2.0"
+
+  ImportMembersRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+      RouteKey: "POST /gyms/{gymId}/members/import"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref MembersCognitoAuthorizer
+      Target: !Sub "integrations/${ImportMembersIntegration}"
+
+  ImportMembersPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ImportMembersFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Sub:
+          - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+          - ApiId:
+              Fn::ImportValue: !Sub "fitnix-identityservice-${Stage}-HttpApiId"
+
   ListMembersFunction:
     Type: AWS::Serverless::Function
     Properties:
