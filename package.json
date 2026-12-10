@@ -1,9 +1,9 @@
 {
-  "name": "fitnix-backend",
+  "name": "deadlift-backend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Fitnix – Multi-tenant Gym Management SaaS Backend",
+  "description": "Deadlift – Multi-tenant Gym Management SaaS Backend",
   "workspaces": [
     "services/_shared",
     "services/identityservice",

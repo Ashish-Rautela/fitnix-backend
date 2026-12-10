@@ -1,11 +1,13 @@
 import { GetUserCommand } from '@aws-sdk/client-cognito-identity-provider';
 import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
-import { ENTITY_TYPES, STATUS } from '../../../_shared/constants/roles.mjs';
+import { ENTITY_TYPES, SAAS_SUBSCRIPTION_STATUS, STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   formatUserGym,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getStaffTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -22,7 +24,7 @@ function extractBearerToken(event) {
   return match ? match[1].trim() : null;
 }
 
-async function resolveCallerEmail(auth, event, db, tableName, getClient) {
+async function resolveCallerEmail(auth, event, db, usersTableName, getClient) {
   if (auth.email) {
     return { email: normalizeEmail(auth.email), userProfile: null };
   }
@@ -30,7 +32,7 @@ async function resolveCallerEmail(auth, event, db, tableName, getClient) {
   let profileRes;
   try {
     profileRes = await db.send(
-      new GetCommand({ TableName: tableName, Key: keys.userProfile(auth.userId) })
+      new GetCommand({ TableName: usersTableName, Key: keys.userProfile(auth.userId) })
     );
   } catch (err) {
     throw mapDynamoError(err);
@@ -65,13 +67,15 @@ export function createHandler({ docClient, cognitoClient } = {}) {
   return withHandler(async (event) => {
     const auth = getAuthContext(event);
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const staffTableName = getStaffTableName();
+    const usersTableName = getUsersTableName();
+    const gymsTableName = getGymsTableName();
 
     const { email, userProfile: loadedProfile } = await resolveCallerEmail(
       auth,
       event,
       db,
-      tableName,
+      usersTableName,
       () => (cognitoClient !== undefined ? cognitoClient : getCognitoClient())
     );
 
@@ -83,7 +87,7 @@ export function createHandler({ docClient, cognitoClient } = {}) {
       try {
         queryRes = await db.send(
           new QueryCommand({
-            TableName: tableName,
+            TableName: staffTableName,
             IndexName: 'GSI1',
             KeyConditionExpression: 'GSI1PK = :pk',
             ExpressionAttributeValues: {
@@ -116,11 +120,11 @@ export function createHandler({ docClient, cognitoClient } = {}) {
 
     try {
       const reads = [
-        db.send(new GetCommand({ TableName: tableName, Key: keys.staffInvite(targetGymId, email) })),
-        db.send(new GetCommand({ TableName: tableName, Key: keys.gymProfile(targetGymId) })),
+        db.send(new GetCommand({ TableName: staffTableName, Key: keys.staffInvite(targetGymId, email) })),
+        db.send(new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(targetGymId) })),
       ];
       if (!userProfile) {
-        reads.push(db.send(new GetCommand({ TableName: tableName, Key: keys.userProfile(auth.userId) })));
+        reads.push(db.send(new GetCommand({ TableName: usersTableName, Key: keys.userProfile(auth.userId) })));
       }
       const results = await Promise.all(reads);
       inviteRes = results[0];
@@ -165,21 +169,21 @@ export function createHandler({ docClient, cognitoClient } = {}) {
     const transactItems = [
       {
         Put: {
-          TableName: tableName,
+          TableName: usersTableName,
           Item: userGymItem,
           ConditionExpression: 'attribute_not_exists(PK)',
         },
       },
       {
         Put: {
-          TableName: tableName,
+          TableName: gymsTableName,
           Item: gymUserItem,
           ConditionExpression: 'attribute_not_exists(PK)',
         },
       },
       {
         Update: {
-          TableName: tableName,
+          TableName: staffTableName,
           Key: keys.staff(targetGymId, invite.staffId),
           UpdateExpression: 'SET linkedUserId = :uid, inviteStatus = :linked, updatedAt = :updatedAt',
           ConditionExpression: 'attribute_exists(PK)',
@@ -192,7 +196,7 @@ export function createHandler({ docClient, cognitoClient } = {}) {
       },
       {
         Delete: {
-          TableName: tableName,
+          TableName: staffTableName,
           Key: keys.staffInvite(targetGymId, email),
           ConditionExpression: 'attribute_exists(PK)',
         },
@@ -202,7 +206,7 @@ export function createHandler({ docClient, cognitoClient } = {}) {
     if (!userProfile) {
       transactItems.push({
         Put: {
-          TableName: tableName,
+          TableName: usersTableName,
           Item: {
             ...keys.userProfile(auth.userId),
             entityType: ENTITY_TYPES.USER,
@@ -213,6 +217,10 @@ export function createHandler({ docClient, cognitoClient } = {}) {
             authProvider: 'COGNITO',
             onboardingCompleted: true,
             defaultGymId: targetGymId,
+            hasSubscription: false,
+            subscriptionStatus: SAAS_SUBSCRIPTION_STATUS.NONE,
+            subscriptionPlanCode: null,
+            subscriptionExpiresAt: null,
             createdAt: now,
             updatedAt: now,
           },
@@ -221,7 +229,7 @@ export function createHandler({ docClient, cognitoClient } = {}) {
     } else if (!userProfile.onboardingCompleted || !userProfile.defaultGymId) {
       transactItems.push({
         Update: {
-          TableName: tableName,
+          TableName: usersTableName,
           Key: keys.userProfile(auth.userId),
           UpdateExpression:
             'SET onboardingCompleted = :true, defaultGymId = :gymId, updatedAt = :updatedAt',

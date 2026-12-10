@@ -12,7 +12,7 @@ import {
 import {
   formatMemberPayment,
   getDocClient,
-  getGymCoreTableName,
+  getMembersTableName,
   getSaaSBillingTableName,
   keys,
   mapDynamoError,
@@ -49,12 +49,11 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const coreTableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
     const saasTableName = getSaaSBillingTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName: coreTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_WRITE_ROLES,
@@ -132,9 +131,9 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
 
     try {
       const [memberRes, planRes] = await Promise.all([
-        db.send(new GetCommand({ TableName: coreTableName, Key: keys.member(gymId, memberId) })),
+        db.send(new GetCommand({ TableName: membersTableName, Key: keys.member(gymId, memberId) })),
         planId
-          ? db.send(new GetCommand({ TableName: coreTableName, Key: keys.plan(gymId, planId) }))
+          ? db.send(new GetCommand({ TableName: membersTableName, Key: keys.plan(gymId, planId) }))
           : Promise.resolve(null),
       ]);
 

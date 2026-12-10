@@ -1,4 +1,4 @@
-# Fitnix Analytics Service (`analyticsservice`)
+# Deadlift Analytics Service (`analyticsservice`)
 
 Single-endpoint dashboard analytics API aggregating member growth, plan revenue breakdown, retention, expiring memberships, and daily attendance trends.
 

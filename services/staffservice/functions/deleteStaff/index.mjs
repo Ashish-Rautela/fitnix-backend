@@ -4,7 +4,9 @@ import { ROLES, STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   formatStaff,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getStaffTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -24,11 +26,13 @@ export function createHandler({ docClient } = {}) {
     const staffId = getPathParam(event, 'staffId');
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const staffTableName = getStaffTableName();
+    const usersTableName = getUsersTableName();
+    const gymsTableName = getGymsTableName();
 
     const access = await authorizeGymAccess({
       docClient: db,
-      tableName,
+      usersTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: [ROLES.OWNER, ROLES.ADMIN],
@@ -38,8 +42,8 @@ export function createHandler({ docClient } = {}) {
     let gymRes;
     try {
       [staffRes, gymRes] = await Promise.all([
-        db.send(new GetCommand({ TableName: tableName, Key: keys.staff(gymId, staffId) })),
-        db.send(new GetCommand({ TableName: tableName, Key: keys.gymProfile(gymId) })),
+        db.send(new GetCommand({ TableName: staffTableName, Key: keys.staff(gymId, staffId) })),
+        db.send(new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })),
       ]);
     } catch (err) {
       throw mapDynamoError(err);
@@ -69,7 +73,7 @@ export function createHandler({ docClient } = {}) {
     const transactItems = [
       {
         Update: {
-          TableName: tableName,
+          TableName: staffTableName,
           Key: keys.staff(gymId, staffId),
           UpdateExpression:
             'SET #status = :archived, updatedAt = :updatedAt, updatedBy = :updatedBy',
@@ -86,13 +90,13 @@ export function createHandler({ docClient } = {}) {
 
     if (existing.linkedUserId) {
       transactItems.push(
-        { Delete: { TableName: tableName, Key: keys.userGym(existing.linkedUserId, gymId) } },
-        { Delete: { TableName: tableName, Key: keys.gymUser(gymId, existing.linkedUserId) } }
+        { Delete: { TableName: usersTableName, Key: keys.userGym(existing.linkedUserId, gymId) } },
+        { Delete: { TableName: gymsTableName, Key: keys.gymUser(gymId, existing.linkedUserId) } }
       );
     }
     if (existing.inviteStatus === 'PENDING' && existing.email) {
       transactItems.push({
-        Delete: { TableName: tableName, Key: keys.staffInvite(gymId, existing.email) },
+        Delete: { TableName: staffTableName, Key: keys.staffInvite(gymId, existing.email) },
       });
     }
 

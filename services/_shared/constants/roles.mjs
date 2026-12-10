@@ -75,6 +75,7 @@ export const SAAS_PLANS = Object.freeze({
 
 export const SAAS_SUBSCRIPTION_STATUS = Object.freeze({
   NONE: 'NONE',
+  PENDING: 'PENDING',
   ACTIVE: 'ACTIVE',
   HALTED: 'HALTED',
   CANCELLED: 'CANCELLED',

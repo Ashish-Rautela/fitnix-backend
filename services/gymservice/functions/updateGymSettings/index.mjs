@@ -5,7 +5,7 @@ import {
   buildUpdateExpression,
   formatGymSettings,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -35,11 +35,10 @@ export function createHandler({ docClient } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const gymsTableName = getGymsTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: [ROLES.OWNER, ROLES.ADMIN],
@@ -48,7 +47,7 @@ export function createHandler({ docClient } = {}) {
     let gymRes;
     try {
       gymRes = await db.send(
-        new GetCommand({ TableName: tableName, Key: keys.gymProfile(gymId) })
+        new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })
       );
     } catch (err) {
       throw mapDynamoError(err);
@@ -125,7 +124,7 @@ export function createHandler({ docClient } = {}) {
     try {
       updatedRes = await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: gymsTableName,
           Key: keys.gymSettings(gymId),
           ...expr,
           ReturnValues: 'ALL_NEW',

@@ -5,7 +5,7 @@ import {
   buildUpdateExpression,
   formatMember,
   getDocClient,
-  getGymCoreTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -36,11 +36,10 @@ export function createHandler({ docClient } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
 
     const membership = await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_WRITE_ROLES,
@@ -118,7 +117,7 @@ export function createHandler({ docClient } = {}) {
     try {
       existingRes = await db.send(
         new GetCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           Key: keys.member(gymId, memberId),
         })
       );
@@ -143,7 +142,7 @@ export function createHandler({ docClient } = {}) {
     try {
       updatedRes = await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           Key: keys.member(gymId, memberId),
           ...expr,
           ConditionExpression: 'attribute_exists(PK)',

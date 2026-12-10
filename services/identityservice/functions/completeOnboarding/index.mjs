@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { GetUserCommand } from '@aws-sdk/client-cognito-identity-provider';
 import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
-import { ENTITY_TYPES, ROLES, STATUS } from '../../../_shared/constants/roles.mjs';
+import { ENTITY_TYPES, ROLES, SAAS_SUBSCRIPTION_STATUS, STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   formatUserGym,
   formatUserProfile,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -94,13 +95,14 @@ export function createHandler({ docClient, cognitoClient, generateId = randomUUI
         : undefined;
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const usersTableName = getUsersTableName();
+    const gymsTableName = getGymsTableName();
 
     let existingProfileRes;
     try {
       existingProfileRes = await db.send(
         new GetCommand({
-          TableName: tableName,
+          TableName: usersTableName,
           Key: keys.userProfile(auth.userId),
         })
       );
@@ -117,10 +119,10 @@ export function createHandler({ docClient, cognitoClient, generateId = randomUUI
         let membershipRes;
         try {
           [gymProfileRes, membershipRes] = await Promise.all([
-            db.send(new GetCommand({ TableName: tableName, Key: keys.gymProfile(defaultGymId) })),
+            db.send(new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(defaultGymId) })),
             db.send(
               new GetCommand({
-                TableName: tableName,
+                TableName: usersTableName,
                 Key: keys.userGym(auth.userId, defaultGymId),
               })
             ),
@@ -171,6 +173,10 @@ export function createHandler({ docClient, cognitoClient, generateId = randomUUI
       onboardingCompleted: true,
       onboardingIdempotencyKey: idempotencyKey,
       defaultGymId: gymId,
+      hasSubscription: existingProfile?.hasSubscription ?? false,
+      subscriptionStatus: existingProfile?.subscriptionStatus ?? SAAS_SUBSCRIPTION_STATUS.NONE,
+      subscriptionPlanCode: existingProfile?.subscriptionPlanCode ?? null,
+      subscriptionExpiresAt: existingProfile?.subscriptionExpiresAt ?? null,
       createdAt: existingProfile?.createdAt || now,
       updatedAt: now,
     };
@@ -184,6 +190,10 @@ export function createHandler({ docClient, cognitoClient, generateId = randomUUI
       location: gymLocation,
       phone,
       status: STATUS.ACTIVE,
+      hasSubscription: false,
+      subscriptionStatus: SAAS_SUBSCRIPTION_STATUS.NONE,
+      subscriptionPlanCode: null,
+      subscriptionExpiresAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -228,7 +238,7 @@ export function createHandler({ docClient, cognitoClient, generateId = randomUUI
           TransactItems: [
             {
               Put: {
-                TableName: tableName,
+                TableName: usersTableName,
                 Item: userProfileItem,
                 ConditionExpression: 'attribute_not_exists(PK) OR onboardingCompleted = :false',
                 ExpressionAttributeValues: {
@@ -238,28 +248,28 @@ export function createHandler({ docClient, cognitoClient, generateId = randomUUI
             },
             {
               Put: {
-                TableName: tableName,
+                TableName: gymsTableName,
                 Item: gymProfileItem,
                 ConditionExpression: 'attribute_not_exists(PK)',
               },
             },
             {
               Put: {
-                TableName: tableName,
+                TableName: usersTableName,
                 Item: userGymItem,
                 ConditionExpression: 'attribute_not_exists(PK)',
               },
             },
             {
               Put: {
-                TableName: tableName,
+                TableName: gymsTableName,
                 Item: gymUserItem,
                 ConditionExpression: 'attribute_not_exists(PK)',
               },
             },
             {
               Put: {
-                TableName: tableName,
+                TableName: gymsTableName,
                 Item: gymSettingsItem,
                 ConditionExpression: 'attribute_not_exists(PK)',
               },

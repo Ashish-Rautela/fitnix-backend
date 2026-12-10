@@ -10,8 +10,9 @@ import {
 } from '../../../_shared/constants/roles.mjs';
 import {
   formatStaffAttendance,
+  getAttendanceTableName,
   getDocClient,
-  getGymCoreTableName,
+  getStaffTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -36,12 +37,12 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const method = event?.requestContext?.http?.method?.toUpperCase() || 'GET';
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const attendanceTableName = getAttendanceTableName();
+    const staffTableName = getStaffTableName();
 
     if (method === 'GET') {
       await authorizeGymAccess({
         docClient: db,
-        tableName,
         userId: auth.userId,
         gymId,
         allowedRoles: MEMBER_READ_ROLES,
@@ -56,7 +57,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       try {
         res = await db.send(
           new QueryCommand({
-            TableName: tableName,
+            TableName: attendanceTableName,
             KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
             ExpressionAttributeValues: {
               ':pk': `GYM#${gymId}`,
@@ -74,7 +75,6 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
 
     const access = await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: ROLE_LIST,
@@ -100,7 +100,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     let staffRes;
     try {
       staffRes = await db.send(
-        new GetCommand({ TableName: tableName, Key: keys.staff(gymId, staffId) })
+        new GetCommand({ TableName: staffTableName, Key: keys.staff(gymId, staffId) })
       );
     } catch (err) {
       throw mapDynamoError(err);
@@ -125,7 +125,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       try {
         updatedRes = await db.send(
           new UpdateCommand({
-            TableName: tableName,
+            TableName: attendanceTableName,
             Key: keys.staffAttendance(gymId, dateIso, staffId),
             UpdateExpression: 'SET checkedOutAt = :now',
             ConditionExpression: 'attribute_exists(PK) AND attribute_not_exists(checkedOutAt)',
@@ -167,7 +167,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     try {
       await db.send(
         new PutCommand({
-          TableName: tableName,
+          TableName: attendanceTableName,
           Item: item,
           ConditionExpression: 'attribute_not_exists(PK)',
         })

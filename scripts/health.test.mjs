@@ -9,7 +9,7 @@ test('GET /health returns 200 and ok payload', async () => {
 
   const body = JSON.parse(res.body);
   assert.equal(body.status, 'ok');
-  assert.equal(body.service, 'fitnix-backend');
+  assert.equal(body.service, 'deadlift-backend');
   assert.equal(body.requestId, 'req-123');
   assert.ok(!Number.isNaN(Date.parse(body.timestamp)));
 });

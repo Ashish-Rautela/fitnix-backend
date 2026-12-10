@@ -4,7 +4,8 @@ import { STATUS } from '../constants/roles.mjs';
 import {
   formatSaasSubscription,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../database/dynamo.mjs';
@@ -57,40 +58,32 @@ export function getAuthContext(event) {
 }
 
 /**
- * Verifies a gym holds an active Fitnix SaaS subscription before accessing gated workspace endpoints.
+ * Verifies a gym holds an active Deadlift SaaS subscription in GymsTable before accessing gated workspace endpoints.
  */
 export async function authorizeActiveSubscription({
   docClient = getDocClient(),
-  saasTableName = process.env.SAAS_BILLING_TABLE,
+  gymsTableName = getGymsTableName(),
   gymId,
   now = new Date(),
 }) {
-  if (!saasTableName) {
-    throw new AppError(
-      500,
-      ERROR_CODES.CONFIGURATION_ERROR,
-      'SAAS_BILLING_TABLE environment variable is not configured'
-    );
-  }
-
-  let subRes;
+  let gymRes;
   try {
-    subRes = await docClient.send(
+    gymRes = await docClient.send(
       new GetCommand({
-        TableName: saasTableName,
-        Key: keys.saasSubscription(gymId),
+        TableName: gymsTableName,
+        Key: keys.gymProfile(gymId),
       })
     );
   } catch (err) {
     throw mapDynamoError(err);
   }
 
-  const subscription = formatSaasSubscription(subRes?.Item, now);
+  const subscription = formatSaasSubscription(gymRes?.Item, now);
   if (!subscription.hasActiveAccess) {
     throw new AppError(
       402,
       ERROR_CODES.SUBSCRIPTION_REQUIRED,
-      'Active Fitnix Basic subscription (Rs. 499/mo) required to access workspace features.'
+      'Active Deadlift Basic subscription (Rs. 499/mo) required to access workspace features.'
     );
   }
   return subscription;
@@ -101,12 +94,13 @@ export async function authorizeActiveSubscription({
  */
 export async function authorizeGymAccess({
   docClient = getDocClient(),
-  tableName = getGymCoreTableName(),
+  tableName,
+  usersTableName = tableName || getUsersTableName(),
+  gymsTableName = tableName || getGymsTableName(),
   userId,
   gymId,
   allowedRoles = null,
   requireActiveSubscription = true,
-  saasTableName = process.env.SAAS_BILLING_TABLE,
 }) {
   if (!userId || !gymId) {
     throw new AppError(400, ERROR_CODES.INVALID_INPUT, 'userId and gymId are required');
@@ -116,7 +110,7 @@ export async function authorizeGymAccess({
   try {
     result = await docClient.send(
       new GetCommand({
-        TableName: tableName,
+        TableName: usersTableName,
         Key: keys.userGym(userId, gymId),
       })
     );
@@ -141,8 +135,8 @@ export async function authorizeGymAccess({
     );
   }
 
-  if (requireActiveSubscription && process.env.ENFORCE_SAAS_SUBSCRIPTION === 'true' && saasTableName) {
-    await authorizeActiveSubscription({ docClient, saasTableName, gymId });
+  if (requireActiveSubscription && process.env.ENFORCE_SAAS_SUBSCRIPTION === 'true') {
+    await authorizeActiveSubscription({ docClient, gymsTableName, gymId });
   }
 
   return membership;

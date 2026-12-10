@@ -10,7 +10,7 @@ import {
 import {
   formatMember,
   getDocClient,
-  getGymCoreTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -36,11 +36,10 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_WRITE_ROLES,
@@ -61,8 +60,8 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     let planRes;
     try {
       [memberRes, planRes] = await Promise.all([
-        db.send(new GetCommand({ TableName: tableName, Key: keys.member(gymId, memberId) })),
-        db.send(new GetCommand({ TableName: tableName, Key: keys.plan(gymId, planId) })),
+        db.send(new GetCommand({ TableName: membersTableName, Key: keys.member(gymId, memberId) })),
+        db.send(new GetCommand({ TableName: membersTableName, Key: keys.plan(gymId, planId) })),
       ]);
     } catch (err) {
       throw mapDynamoError(err);
@@ -120,7 +119,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
           TransactItems: [
             {
               ConditionCheck: {
-                TableName: tableName,
+                TableName: membersTableName,
                 Key: keys.plan(gymId, planId),
                 ConditionExpression: '#st = :active',
                 ExpressionAttributeNames: { '#st': 'status' },
@@ -129,7 +128,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
             },
             {
               Update: {
-                TableName: tableName,
+                TableName: membersTableName,
                 Key: keys.member(gymId, memberId),
                 UpdateExpression:
                   'SET currentPlanId = :planId, currentPlanName = :planName, planPrice = :price, currency = :currency, membershipStartDate = :startDate, membershipEndDate = :endDate, membershipStatus = :mStatus, updatedAt = :now, updatedBy = :by',
@@ -151,7 +150,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
             },
             {
               Put: {
-                TableName: tableName,
+                TableName: membersTableName,
                 Item: membershipItem,
                 ConditionExpression: 'attribute_not_exists(PK)',
               },

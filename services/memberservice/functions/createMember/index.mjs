@@ -11,7 +11,8 @@ import {
 import {
   formatMember,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -43,11 +44,11 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
+    const gymsTableName = getGymsTableName();
 
     const membership = await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_WRITE_ROLES,
@@ -103,7 +104,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const memberId = generateId();
     const defaultCreds = await resolveGymDefaultPassword({
       docClient: db,
-      tableName,
+      gymsTableName,
       gymId,
     });
 
@@ -143,7 +144,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       try {
         planRes = await db.send(
           new GetCommand({
-            TableName: tableName,
+            TableName: membersTableName,
             Key: keys.plan(gymId, planId),
           })
         );
@@ -200,7 +201,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
             TransactItems: [
               {
                 ConditionCheck: {
-                  TableName: tableName,
+                  TableName: membersTableName,
                   Key: keys.plan(gymId, planId),
                   ConditionExpression: '#st = :active',
                   ExpressionAttributeNames: { '#st': 'status' },
@@ -209,14 +210,14 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
               },
               {
                 Put: {
-                  TableName: tableName,
+                  TableName: membersTableName,
                   Item: memberItem,
                   ConditionExpression: 'attribute_not_exists(PK)',
                 },
               },
               {
                 Put: {
-                  TableName: tableName,
+                  TableName: membersTableName,
                   Item: membershipItem,
                   ConditionExpression: 'attribute_not_exists(PK)',
                 },
@@ -231,7 +232,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       try {
         await db.send(
           new PutCommand({
-            TableName: tableName,
+            TableName: membersTableName,
             Item: memberItem,
             ConditionExpression: 'attribute_not_exists(PK)',
           })

@@ -5,6 +5,7 @@ import {
   CHECKIN_MODES,
   ENTITY_TYPES,
   ROLES,
+  SAAS_SUBSCRIPTION_STATUS,
   STATUS,
 } from '../../../_shared/constants/roles.mjs';
 import {
@@ -12,7 +13,8 @@ import {
   formatGymSettings,
   formatUserGym,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -81,13 +83,14 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const setAsDefault = Boolean(body.setAsDefault);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const usersTableName = getUsersTableName();
+    const gymsTableName = getGymsTableName();
 
     let userRes;
     try {
       userRes = await db.send(
         new GetCommand({
-          TableName: tableName,
+          TableName: usersTableName,
           Key: keys.userProfile(auth.userId),
         })
       );
@@ -117,6 +120,10 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       description,
       operatingHours: operatingHours ?? undefined,
       status: STATUS.ACTIVE,
+      hasSubscription: false,
+      subscriptionStatus: SAAS_SUBSCRIPTION_STATUS.NONE,
+      subscriptionPlanCode: null,
+      subscriptionExpiresAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -159,28 +166,28 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const transactItems = [
       {
         Put: {
-          TableName: tableName,
+          TableName: gymsTableName,
           Item: gymProfileItem,
           ConditionExpression: 'attribute_not_exists(PK)',
         },
       },
       {
         Put: {
-          TableName: tableName,
+          TableName: usersTableName,
           Item: userGymItem,
           ConditionExpression: 'attribute_not_exists(PK)',
         },
       },
       {
         Put: {
-          TableName: tableName,
+          TableName: gymsTableName,
           Item: gymUserItem,
           ConditionExpression: 'attribute_not_exists(PK)',
         },
       },
       {
         Put: {
-          TableName: tableName,
+          TableName: gymsTableName,
           Item: gymSettingsItem,
           ConditionExpression: 'attribute_not_exists(PK)',
         },
@@ -190,7 +197,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     if (setAsDefault) {
       transactItems.push({
         Update: {
-          TableName: tableName,
+          TableName: usersTableName,
           Key: keys.userProfile(auth.userId),
           UpdateExpression: 'SET defaultGymId = :gymId, updatedAt = :updatedAt',
           ConditionExpression: 'attribute_exists(PK)',

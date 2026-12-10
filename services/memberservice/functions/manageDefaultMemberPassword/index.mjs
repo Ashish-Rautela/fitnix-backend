@@ -2,7 +2,7 @@ import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ENTITY_TYPES, MEMBER_ADMIN_ROLES } from '../../../_shared/constants/roles.mjs';
 import {
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -30,18 +30,17 @@ export function createHandler({ docClient } = {}) {
     ).toUpperCase();
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const gymsTableName = getGymsTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_ADMIN_ROLES,
     });
 
     if (method === 'GET') {
-      const info = await resolveGymDefaultPassword({ docClient: db, tableName, gymId });
+      const info = await resolveGymDefaultPassword({ docClient: db, gymsTableName, gymId });
       return ok(
         {
           gymId,
@@ -60,7 +59,7 @@ export function createHandler({ docClient } = {}) {
       try {
         await db.send(
           new UpdateCommand({
-            TableName: tableName,
+            TableName: gymsTableName,
             Key: keys.gymSettings(gymId),
             UpdateExpression:
               'REMOVE defaultMemberPasswordHash, defaultMemberPasswordUpdatedAt SET updatedAt = :now, updatedBy = :by',
@@ -93,7 +92,7 @@ export function createHandler({ docClient } = {}) {
     try {
       await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: gymsTableName,
           Key: keys.gymSettings(gymId),
           UpdateExpression:
             'SET entityType = :et, gymId = :gid, defaultMemberPasswordHash = :hash, defaultMemberPasswordUpdatedAt = :now, updatedAt = :now, updatedBy = :by',

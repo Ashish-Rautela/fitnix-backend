@@ -3,7 +3,8 @@ import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -44,13 +45,14 @@ export function createHandler({ docClient, secretsClient } = {}) {
     }
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
+    const gymsTableName = getGymsTableName();
 
     let memberRes;
     try {
       memberRes = await db.send(
         new GetCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           Key: keys.member(memberAuth.gymId, memberAuth.memberId),
         })
       );
@@ -68,7 +70,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
 
     const currentValid = await verifyMemberPassword({
       docClient: db,
-      tableName,
+      gymsTableName,
       member,
       password: body.currentPassword,
     });
@@ -83,7 +85,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
     try {
       await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           Key: keys.member(memberAuth.gymId, memberAuth.memberId),
           UpdateExpression:
             'SET passwordHash = :hash, mustChangePassword = :false, passwordUpdatedAt = :now, updatedAt = :now',

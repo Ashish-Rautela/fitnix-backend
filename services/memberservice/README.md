@@ -1,4 +1,4 @@
-# Fitnix Members Service (`memberservice`)
+# Deadlift Members Service (`memberservice`)
 
 Multi-tenant gym member management, membership plan catalog, plan assignment, and member portal authentication built on AWS Lambda (Node.js 20 ESM), Amazon API Gateway HTTP API (attached to the shared `IdentityHttpApi`), and Amazon DynamoDB (`GymCoreTable`).
 

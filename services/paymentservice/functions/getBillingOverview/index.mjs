@@ -4,7 +4,7 @@ import {
   formatSaasPayment,
   formatSaasSubscription,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
   getPlansTableName,
   getSaaSBillingTableName,
   keys,
@@ -25,28 +25,27 @@ export function createHandler({ docClient, secretsClient } = {}) {
     const auth = getAuthContext(event);
     const gymId = getPathParam(event, 'gymId');
     const db = docClient || getDocClient();
-    const coreTableName = getGymCoreTableName();
+    const gymsTableName = getGymsTableName();
     const saasTableName = getSaaSBillingTableName();
     const plansTableName = getPlansTableName();
 
     const access = await authorizeGymAccess({
       docClient: db,
-      tableName: coreTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: ROLE_LIST,
       requireActiveSubscription: false,
     });
 
-    let subRes;
+    let gymRes;
     let paymentsRes;
     let catalog;
     try {
-      [subRes, paymentsRes, catalog] = await Promise.all([
+      [gymRes, paymentsRes, catalog] = await Promise.all([
         db.send(
           new GetCommand({
-            TableName: saasTableName,
-            Key: keys.saasSubscription(gymId),
+            TableName: gymsTableName,
+            Key: keys.gymProfile(gymId),
           })
         ),
         db.send(
@@ -94,7 +93,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
       gatewayConfigured,
       checkoutMode,
       plans,
-      subscription: formatSaasSubscription(subRes?.Item),
+      subscription: formatSaasSubscription(gymRes?.Item),
       payments,
     });
   });

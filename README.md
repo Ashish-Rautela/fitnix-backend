@@ -1,4 +1,4 @@
-# Fitnix – Backend
+# Deadlift – Backend
 
 Multi-tenant Gym Management SaaS backend built on AWS serverless.
 

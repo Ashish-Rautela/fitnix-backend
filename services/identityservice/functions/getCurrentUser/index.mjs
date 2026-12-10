@@ -1,9 +1,10 @@
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { SAAS_SUBSCRIPTION_STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   formatUserGym,
   formatUserProfile,
   getDocClient,
-  getGymCoreTableName,
+  getUsersTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import { getAuthContext, withHandler } from '../../../_shared/middleware/auth.mjs';
@@ -13,13 +14,13 @@ export function createHandler({ docClient } = {}) {
   return withHandler(async (event) => {
     const auth = getAuthContext(event);
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const usersTableName = getUsersTableName();
 
     let result;
     try {
       result = await db.send(
         new QueryCommand({
-          TableName: tableName,
+          TableName: usersTableName,
           KeyConditionExpression: 'PK = :pk',
           ExpressionAttributeValues: {
             ':pk': `USER#${auth.userId}`,
@@ -46,6 +47,10 @@ export function createHandler({ docClient } = {}) {
           authProvider: null,
           onboardingCompleted: false,
           defaultGymId: null,
+          hasSubscription: false,
+          subscriptionStatus: SAAS_SUBSCRIPTION_STATUS.NONE,
+          subscriptionPlanCode: null,
+          subscriptionExpiresAt: null,
           createdAt: null,
           updatedAt: null,
         };

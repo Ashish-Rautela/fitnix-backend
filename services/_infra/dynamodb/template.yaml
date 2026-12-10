@@ -1,11 +1,29 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Fitnix Backend - Shared DynamoDB Tables (GymCoreTable and SaaSBillingTable)
+Description: Fitnix Backend - Domain-Separated DynamoDB Tables (Users, Gyms, Members, Attendance, Staff, Leads, SaaS Billing, Plans)
 
 Parameters:
   Stage:
     Type: String
     Default: dev
   GymCoreTableName:
+    Type: String
+    Default: ""
+  UsersTableName:
+    Type: String
+    Default: ""
+  GymsTableName:
+    Type: String
+    Default: ""
+  MembersTableName:
+    Type: String
+    Default: ""
+  AttendanceTableName:
+    Type: String
+    Default: ""
+  StaffTableName:
+    Type: String
+    Default: ""
+  LeadsTableName:
     Type: String
     Default: ""
   SaaSBillingTableName:
@@ -17,12 +35,21 @@ Parameters:
 
 Conditions:
   HasCustomGymCoreTable: !Not [!Equals [!Ref GymCoreTableName, ""]]
+  HasCustomUsersTable: !Not [!Equals [!Ref UsersTableName, ""]]
+  HasCustomGymsTable: !Not [!Equals [!Ref GymsTableName, ""]]
+  HasCustomMembersTable: !Not [!Equals [!Ref MembersTableName, ""]]
+  HasCustomAttendanceTable: !Not [!Equals [!Ref AttendanceTableName, ""]]
+  HasCustomStaffTable: !Not [!Equals [!Ref StaffTableName, ""]]
+  HasCustomLeadsTable: !Not [!Equals [!Ref LeadsTableName, ""]]
   HasCustomSaaSBillingTable: !Not [!Equals [!Ref SaaSBillingTableName, ""]]
   HasCustomPlansTable: !Not [!Equals [!Ref PlansTableName, ""]]
 
 Resources:
+  # Legacy monolith table retained safely during zero-downtime migration to domain tables.
   GymCoreTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !If
         - HasCustomGymCoreTable
@@ -55,20 +82,168 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
 
-  PlansTable:
+  UsersTable:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !If
-        - HasCustomPlansTable
-        - !Ref PlansTableName
-        - !Sub fitnix-${Stage}-plans
+        - HasCustomUsersTable
+        - !Ref UsersTableName
+        - !Sub fitnix-${Stage}-users
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - AttributeName: planCode
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
           AttributeType: S
       KeySchema:
-        - AttributeName: planCode
+        - AttributeName: PK
           KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  GymsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !If
+        - HasCustomGymsTable
+        - !Ref GymsTableName
+        - !Sub fitnix-${Stage}-gyms
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  MembersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !If
+        - HasCustomMembersTable
+        - !Ref MembersTableName
+        - !Sub fitnix-${Stage}-members
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  AttendanceTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !If
+        - HasCustomAttendanceTable
+        - !Ref AttendanceTableName
+        - !Sub fitnix-${Stage}-attendance
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  StaffTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !If
+        - HasCustomStaffTable
+        - !Ref StaffTableName
+        - !Sub fitnix-${Stage}-staff
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  LeadsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !If
+        - HasCustomLeadsTable
+        - !Ref LeadsTableName
+        - !Sub fitnix-${Stage}-leads
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
 
@@ -132,6 +307,54 @@ Outputs:
     Value: !GetAtt GymCoreTable.Arn
     Export:
       Name: !Sub fitnix-infra-dynamodb-${Stage}-GymCoreTableArn
+  UsersTableName:
+    Value: !Ref UsersTable
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-UsersTableName
+  UsersTableArn:
+    Value: !GetAtt UsersTable.Arn
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-UsersTableArn
+  GymsTableName:
+    Value: !Ref GymsTable
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-GymsTableName
+  GymsTableArn:
+    Value: !GetAtt GymsTable.Arn
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-GymsTableArn
+  MembersTableName:
+    Value: !Ref MembersTable
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-MembersTableName
+  MembersTableArn:
+    Value: !GetAtt MembersTable.Arn
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-MembersTableArn
+  AttendanceTableName:
+    Value: !Ref AttendanceTable
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-AttendanceTableName
+  AttendanceTableArn:
+    Value: !GetAtt AttendanceTable.Arn
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-AttendanceTableArn
+  StaffTableName:
+    Value: !Ref StaffTable
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-StaffTableName
+  StaffTableArn:
+    Value: !GetAtt StaffTable.Arn
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-StaffTableArn
+  LeadsTableName:
+    Value: !Ref LeadsTable
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-LeadsTableName
+  LeadsTableArn:
+    Value: !GetAtt LeadsTable.Arn
+    Export:
+      Name: !Sub fitnix-infra-dynamodb-${Stage}-LeadsTableArn
   SaaSBillingTableName:
     Value: !Ref SaaSBillingTable
     Export:

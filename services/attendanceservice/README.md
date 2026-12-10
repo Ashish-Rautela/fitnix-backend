@@ -1,4 +1,4 @@
-# Fitnix Attendance Service (`attendanceservice`)
+# Deadlift Attendance Service (`attendanceservice`)
 
 Member QR setup, QR scan check-in, staff manual attendance marking, daily attendance logs, and GitHub/LeetCode-style member progress heatmap APIs.
 

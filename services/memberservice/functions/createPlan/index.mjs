@@ -4,7 +4,7 @@ import { ENTITY_TYPES, MEMBER_ADMIN_ROLES, STATUS } from '../../../_shared/const
 import {
   formatPlan,
   getDocClient,
-  getGymCoreTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -30,11 +30,10 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_ADMIN_ROLES,
@@ -84,7 +83,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     try {
       await db.send(
         new PutCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           Item: planItem,
           ConditionExpression: 'attribute_not_exists(PK)',
         })

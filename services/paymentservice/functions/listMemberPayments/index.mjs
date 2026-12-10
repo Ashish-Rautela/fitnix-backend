@@ -10,7 +10,6 @@ import {
   encodeCursor,
   formatMemberPayment,
   getDocClient,
-  getGymCoreTableName,
   getSaaSBillingTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -29,12 +28,10 @@ export function createHandler({ docClient } = {}) {
     const query = event?.queryStringParameters || {};
 
     const db = docClient || getDocClient();
-    const coreTableName = getGymCoreTableName();
     const saasTableName = getSaaSBillingTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName: coreTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_READ_ROLES,

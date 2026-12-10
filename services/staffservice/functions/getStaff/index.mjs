@@ -4,7 +4,7 @@ import { ROLE_LIST, ROLES } from '../../../_shared/constants/roles.mjs';
 import {
   formatStaff,
   getDocClient,
-  getGymCoreTableName,
+  getStaffTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -23,11 +23,10 @@ export function createHandler({ docClient } = {}) {
     const staffId = getPathParam(event, 'staffId');
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const staffTableName = getStaffTableName();
 
     const access = await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: ROLE_LIST,
@@ -37,7 +36,7 @@ export function createHandler({ docClient } = {}) {
     try {
       res = await db.send(
         new GetCommand({
-          TableName: tableName,
+          TableName: staffTableName,
           Key: keys.staff(gymId, staffId),
         })
       );

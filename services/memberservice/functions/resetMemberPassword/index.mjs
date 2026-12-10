@@ -3,7 +3,8 @@ import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { MEMBER_ADMIN_ROLES, STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -23,11 +24,11 @@ export function createHandler({ docClient } = {}) {
     const memberId = getPathParam(event, 'memberId');
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
+    const gymsTableName = getGymsTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_ADMIN_ROLES,
@@ -37,7 +38,7 @@ export function createHandler({ docClient } = {}) {
     try {
       memberRes = await db.send(
         new GetCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           Key: keys.member(gymId, memberId),
         })
       );
@@ -55,7 +56,7 @@ export function createHandler({ docClient } = {}) {
 
     const defaultCreds = await resolveGymDefaultPassword({
       docClient: db,
-      tableName,
+      gymsTableName,
       gymId,
     });
     if (!defaultCreds.passwordHash) {
@@ -70,7 +71,7 @@ export function createHandler({ docClient } = {}) {
     try {
       await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           Key: keys.member(gymId, memberId),
           UpdateExpression:
             'SET passwordHash = :hash, mustChangePassword = :true, updatedAt = :now, updatedBy = :by',

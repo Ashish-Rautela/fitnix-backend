@@ -3,8 +3,8 @@ import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { MEMBER_READ_ROLES } from '../../../_shared/constants/roles.mjs';
 import {
   formatAttendance,
+  getAttendanceTableName,
   getDocClient,
-  getGymCoreTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import {
@@ -22,11 +22,10 @@ export function createHandler({ docClient } = {}) {
     const qs = event?.queryStringParameters || {};
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const attendanceTableName = getAttendanceTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_READ_ROLES,
@@ -69,7 +68,7 @@ export function createHandler({ docClient } = {}) {
       try {
         res = await db.send(
           new QueryCommand({
-            TableName: tableName,
+            TableName: attendanceTableName,
             KeyConditionExpression: keyCondition,
             ExpressionAttributeValues: expressionValues,
             ...(cursor ? { ExclusiveStartKey: cursor } : {}),

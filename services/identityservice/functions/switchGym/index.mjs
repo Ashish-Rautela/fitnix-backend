@@ -3,7 +3,8 @@ import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -22,11 +23,12 @@ export function createHandler({ docClient } = {}) {
     const gymId = validateNonEmptyString(body.gymId, 'gymId', { min: 1, max: 128 });
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const usersTableName = getUsersTableName();
+    const gymsTableName = getGymsTableName();
 
     const membership = await authorizeGymAccess({
       docClient: db,
-      tableName,
+      usersTableName,
       userId: auth.userId,
       gymId,
     });
@@ -35,7 +37,7 @@ export function createHandler({ docClient } = {}) {
     try {
       gymRes = await db.send(
         new GetCommand({
-          TableName: tableName,
+          TableName: gymsTableName,
           Key: keys.gymProfile(gymId),
         })
       );
@@ -51,7 +53,7 @@ export function createHandler({ docClient } = {}) {
     try {
       await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: usersTableName,
           Key: keys.userProfile(auth.userId),
           UpdateExpression: 'SET defaultGymId = :gymId, updatedAt = :updatedAt',
           ConditionExpression: 'attribute_exists(PK)',

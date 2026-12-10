@@ -2,8 +2,9 @@ import { GetCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { CHECKIN_MODES, STATUS } from '../../../_shared/constants/roles.mjs';
 import {
+  getAttendanceTableName,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -19,16 +20,17 @@ export function createHandler({ docClient } = {}) {
     const code = validateNonEmptyString(qs.code, 'code', { min: 4, max: 256 });
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const gymsTableName = getGymsTableName();
+    const attendanceTableName = getAttendanceTableName();
 
     let gymRes;
     let qrRes;
     let settingsRes;
     try {
       [gymRes, qrRes, settingsRes] = await Promise.all([
-        db.send(new GetCommand({ TableName: tableName, Key: keys.gymProfile(gymId) })),
-        db.send(new GetCommand({ TableName: tableName, Key: keys.attendanceQr(gymId) })),
-        db.send(new GetCommand({ TableName: tableName, Key: keys.gymSettings(gymId) })),
+        db.send(new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })),
+        db.send(new GetCommand({ TableName: attendanceTableName, Key: keys.attendanceQr(gymId) })),
+        db.send(new GetCommand({ TableName: gymsTableName, Key: keys.gymSettings(gymId) })),
       ]);
     } catch (err) {
       throw mapDynamoError(err);

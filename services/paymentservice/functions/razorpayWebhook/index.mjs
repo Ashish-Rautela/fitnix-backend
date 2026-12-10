@@ -3,7 +3,9 @@ import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { ENTITY_TYPES, SAAS_SUBSCRIPTION_STATUS } from '../../../_shared/constants/roles.mjs';
 import {
+  formatSaasSubscription,
   getDocClient,
+  getGymsTableName,
   getPlansTableName,
   getSaaSBillingTableName,
   keys,
@@ -12,6 +14,7 @@ import {
 import { withHandler } from '../../../_shared/middleware/auth.mjs';
 import {
   BASIC_PLAN_AMOUNT_PAISE,
+  buildUserSubscriptionSyncItem,
   commitRazorpayPaymentTransaction,
   findCheckoutByRazorpayEntity,
   getSaasPlanByCode,
@@ -71,6 +74,8 @@ export function createHandler({ docClient, secretsClient } = {}) {
 
     const db = docClient || getDocClient();
     const saasTableName = getSaaSBillingTableName();
+    const gymsTableName = getGymsTableName();
+    const usersTableName = process.env.USERS_TABLE || process.env.GYM_CORE_TABLE || null;
     const now = new Date();
     const nowIso = now.toISOString();
 
@@ -161,6 +166,8 @@ export function createHandler({ docClient, secretsClient } = {}) {
       const committed = await commitRazorpayPaymentTransaction({
         docClient: db,
         saasTableName,
+        gymsTableName,
+        usersTableName,
         gymId,
         checkoutIntent,
         planRecord,
@@ -183,52 +190,85 @@ export function createHandler({ docClient, secretsClient } = {}) {
           ? SAAS_SUBSCRIPTION_STATUS.HALTED
           : SAAS_SUBSCRIPTION_STATUS.CANCELLED;
 
-      const subRes = await db.send(
-        new GetCommand({ TableName: saasTableName, Key: keys.saasSubscription(gymId) })
+      const gymRes = await db.send(
+        new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })
       );
 
-      if (!subRes?.Item) {
-        return ok({ ignored: true, event: eventType }, 'No subscription record to update');
+      if (!gymRes?.Item) {
+        return ok({ ignored: true, event: eventType }, 'No gym profile to update');
+      }
+
+      const cancelAtPeriodEnd = nextStatus === SAAS_SUBSCRIPTION_STATUS.CANCELLED;
+      const syncedSub = formatSaasSubscription(
+        {
+          ...gymRes.Item,
+          subscriptionStatus: nextStatus,
+          subscriptionAutoRenew: false,
+          subscriptionCancelAtPeriodEnd: cancelAtPeriodEnd,
+        },
+        now
+      );
+      const userSyncItem = await buildUserSubscriptionSyncItem({
+        docClient: db,
+        usersTableName,
+        userId: gymRes.Item.ownerId || gymRes.Item.subscriptionActivatedByUserId,
+        subscription: syncedSub,
+        nowIso,
+      });
+
+      const transactItems = [
+        {
+          Update: {
+            TableName: gymsTableName,
+            Key: keys.gymProfile(gymId),
+            UpdateExpression:
+              'SET subscriptionStatus = :nextStatus, hasSubscription = :hasSub, subscriptionAutoRenew = :falseVal, subscriptionCancelAtPeriodEnd = :cancelAtEnd, updatedAt = :now',
+            ...(gymRes.Item.updatedAt !== undefined
+              ? {
+                  ConditionExpression: 'updatedAt = :prevUpdatedAt',
+                  ExpressionAttributeValues: {
+                    ':nextStatus': nextStatus,
+                    ':hasSub': syncedSub.hasActiveAccess,
+                    ':falseVal': false,
+                    ':cancelAtEnd': cancelAtPeriodEnd,
+                    ':now': nowIso,
+                    ':prevUpdatedAt': gymRes.Item.updatedAt,
+                  },
+                }
+              : {
+                  ConditionExpression: 'attribute_exists(PK)',
+                  ExpressionAttributeValues: {
+                    ':nextStatus': nextStatus,
+                    ':hasSub': syncedSub.hasActiveAccess,
+                    ':falseVal': false,
+                    ':cancelAtEnd': cancelAtPeriodEnd,
+                    ':now': nowIso,
+                  },
+                }),
+          },
+        },
+        {
+          Put: {
+            TableName: saasTableName,
+            Item: {
+              ...keys.razorpayWebhookEvent(webhookEventKey),
+              entityType: ENTITY_TYPES.WEBHOOK_EVENT,
+              gymId,
+              eventType,
+              processedAt: nowIso,
+              ttl: Math.floor(now.getTime() / 1000) + 30 * 86400,
+            },
+            ConditionExpression: 'attribute_not_exists(PK)',
+          },
+        },
+      ];
+
+      if (userSyncItem) {
+        transactItems.push(userSyncItem);
       }
 
       try {
-        await db.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              {
-                Update: {
-                  TableName: saasTableName,
-                  Key: keys.saasSubscription(gymId),
-                  UpdateExpression:
-                    'SET #st = :nextStatus, autoRenew = :falseVal, cancelAtPeriodEnd = :cancelAtEnd, updatedAt = :now',
-                  ConditionExpression: 'updatedAt = :prevUpdatedAt',
-                  ExpressionAttributeNames: { '#st': 'status' },
-                  ExpressionAttributeValues: {
-                    ':nextStatus': nextStatus,
-                    ':falseVal': false,
-                    ':cancelAtEnd': nextStatus === SAAS_SUBSCRIPTION_STATUS.CANCELLED,
-                    ':now': nowIso,
-                    ':prevUpdatedAt': subRes.Item.updatedAt,
-                  },
-                },
-              },
-              {
-                Put: {
-                  TableName: saasTableName,
-                  Item: {
-                    ...keys.razorpayWebhookEvent(webhookEventKey),
-                    entityType: ENTITY_TYPES.WEBHOOK_EVENT,
-                    gymId,
-                    eventType,
-                    processedAt: nowIso,
-                    ttl: Math.floor(now.getTime() / 1000) + 30 * 86400,
-                  },
-                  ConditionExpression: 'attribute_not_exists(PK)',
-                },
-              },
-            ],
-          })
-        );
+        await db.send(new TransactWriteCommand({ TransactItems: transactItems }));
       } catch (err) {
         throw mapDynamoError(err);
       }

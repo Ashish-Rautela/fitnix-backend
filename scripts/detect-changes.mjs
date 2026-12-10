@@ -40,7 +40,11 @@ export function detectChangedServices(changedFiles) {
       return { ...ALL_TRUE };
     }
 
-    if (file.startsWith('services/_infra/dynamodb/')) {
+    if (
+      file.startsWith('services/_infra/dynamodb/') ||
+      file === 'scripts/seed-plans.mjs' ||
+      file === 'scripts/migrate-to-domain-tables.mjs'
+    ) {
       result.dynamodb = true;
     }
 

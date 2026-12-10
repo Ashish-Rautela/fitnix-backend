@@ -6,9 +6,15 @@ Parameters:
   Stage:
     Type: String
     Default: dev
-  GymCoreTableName:
+  StaffTableName:
     Type: String
-    Default: fitnix-dev-gym-core
+    Default: fitnix-dev-staff
+  UsersTableName:
+    Type: String
+    Default: fitnix-dev-users
+  GymsTableName:
+    Type: String
+    Default: fitnix-dev-gyms
   SaaSBillingTableName:
     Type: String
     Default: fitnix-dev-saas-billing
@@ -40,7 +46,9 @@ Globals:
     Environment:
       Variables:
         STAGE: !Ref Stage
-        GYM_CORE_TABLE: !Ref GymCoreTableName
+        STAFF_TABLE: !Ref StaffTableName
+        USERS_TABLE: !Ref UsersTableName
+        GYMS_TABLE: !Ref GymsTableName
         SAAS_BILLING_TABLE: !Ref SaaSBillingTableName
         ENFORCE_SAAS_SUBSCRIPTION: "true"
         COGNITO_CLIENT_ID:
@@ -83,8 +91,24 @@ Resources:
                   - dynamodb:Query
                   - dynamodb:ConditionCheckItem
                 Resource:
-                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
-                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}/index/*
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StaffTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StaffTableName}/index/*
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:ConditionCheckItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${UsersTableName}
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:ConditionCheckItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymsTableName}
               - Effect: Allow
                 Action:
                   - dynamodb:GetItem

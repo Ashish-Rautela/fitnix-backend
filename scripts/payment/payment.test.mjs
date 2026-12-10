@@ -93,10 +93,19 @@ function createTransactionalDb(seed = []) {
     }
     if (cond.includes('updatedAt = :prevUpdatedAt')) {
       if (!cur || cur.updatedAt !== vals[':prevUpdatedAt']) return false;
+      if (cond.includes('subscriptionStatus = :active')) {
+        return cur.subscriptionStatus === vals[':active'];
+      }
       if (cond.includes('#st = :active')) {
         return cur[names['#st'] || 'status'] === vals[':active'];
       }
       return true;
+    }
+    if (cond === 'attribute_exists(PK) AND (attribute_not_exists(subscriptionStatus) OR subscriptionStatus <> :active)') {
+      return Boolean(cur && cur.subscriptionStatus !== vals[':active']);
+    }
+    if (cond === 'attribute_exists(PK) AND subscriptionStatus = :active') {
+      return Boolean(cur && cur.subscriptionStatus === vals[':active']);
     }
     if (cond.includes('lockExpiresAt <= :now')) {
       return Boolean(
@@ -471,6 +480,7 @@ test('Razorpay Subscriptions mode, recurring Month 2 renewal webhook, cancellati
   process.env.RAZORPAY_BASIC_PLAN_ID = 'plan_Basic499';
 
   const db = createTransactionalDb([
+    ['GYM#gym-1|PROFILE', { PK: 'GYM#gym-1', SK: 'PROFILE', entityType: ENTITY_TYPES.GYM, gymId: 'gym-1', ownerId: 'user-OWNER', gymName: 'Iron Forge' }],
     ['GYM#gym-1|MEMBER#mem-1', { PK: 'GYM#gym-1', SK: 'MEMBER#mem-1', memberId: 'mem-1', gymId: 'gym-1', fullName: 'Rohan Sharma', status: STATUS.ACTIVE }],
     ['GYM#gym-1|PLAN#p-1', { PK: 'GYM#gym-1', SK: 'PLAN#p-1', planId: 'p-1', gymId: 'gym-1', name: 'Monthly Gold', price: 1500, currency: 'INR', status: STATUS.ACTIVE }],
   ]);
@@ -631,6 +641,7 @@ test('lowering Basic plan price in DynamoDB PlansTable (e.g. Rs. 1 testing) upda
   process.env.RAZORPAY_BASIC_PLAN_ID = 'plan_Fixed499';
 
   const db = createTransactionalDb([
+    ['GYM#gym-1|PROFILE', { PK: 'GYM#gym-1', SK: 'PROFILE', entityType: ENTITY_TYPES.GYM, gymId: 'gym-1', ownerId: 'user-OWNER', gymName: 'Iron Forge' }],
     ['PLAN#BASIC', {
       planCode: 'BASIC',
       name: 'Basic',
@@ -715,4 +726,117 @@ test('lowering Basic plan price in DynamoDB PlansTable (e.g. Rs. 1 testing) upda
   assert.equal(verData.payment.amount, 1);
 
   delete process.env.RAZORPAY_BASIC_PLAN_ID;
+});
+
+test('payment activation, cancellation, and halted webhook atomically sync hasSubscription onto Gyms and Users tables', async () => {
+  clearRazorpayConfigCache();
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_sync';
+  process.env.RAZORPAY_KEY_SECRET = 'sec_sync_111';
+  process.env.RAZORPAY_WEBHOOK_SECRET = 'wh_sync_111';
+  delete process.env.RAZORPAY_BASIC_PLAN_ID;
+
+  const db = createTransactionalDb([
+    ['GYM#gym-1|PROFILE', { PK: 'GYM#gym-1', SK: 'PROFILE', entityType: ENTITY_TYPES.GYM, gymId: 'gym-1', ownerId: 'user-OWNER', gymName: 'Iron Forge', hasSubscription: false, subscriptionStatus: SAAS_SUBSCRIPTION_STATUS.NONE }],
+    ['USER#user-OWNER|PROFILE', { PK: 'USER#user-OWNER', SK: 'PROFILE', entityType: ENTITY_TYPES.USER, userId: 'user-OWNER', name: 'Ashish', hasSubscription: false, subscriptionStatus: SAAS_SUBSCRIPTION_STATUS.NONE }],
+  ]);
+
+  const mockRazorpay = {
+    createOrder: async ({ amountPaise }) => ({ id: 'order_Sync01', amount: amountPaise }),
+    fetchPayment: async (pid) => ({
+      id: pid,
+      amount: 49900,
+      currency: 'INR',
+      status: 'captured',
+      order_id: 'order_Sync01',
+      method: 'upi',
+    }),
+  };
+
+  await createCheckoutHandler({ docClient: db, razorpayClient: mockRazorpay, generateId: () => 'chk-sync-1' })(
+    authEvent({ role: ROLES.OWNER, headers: { 'Idempotency-Key': 'sync-chk-1' }, body: { planCode: SAAS_PLANS.BASIC } })
+  );
+  assert.equal(db.store.get('GYM#gym-1|PROFILE').subscriptionStatus, SAAS_SUBSCRIPTION_STATUS.PENDING);
+  assert.equal(db.store.get('GYM#gym-1|PROFILE').hasSubscription, false);
+
+  const verSig = hmacHex('order_Sync01|pay_Sync01', process.env.RAZORPAY_KEY_SECRET);
+  const verRes = await verifyPaymentHandler({ docClient: db, razorpayClient: mockRazorpay })(
+    authEvent({
+      role: ROLES.OWNER,
+      headers: { 'Idempotency-Key': 'sync-ver-1' },
+      body: { checkoutId: 'chk-sync-1', razorpayOrderId: 'order_Sync01', razorpayPaymentId: 'pay_Sync01', razorpaySignature: verSig },
+    })
+  );
+  assert.equal(verRes.statusCode, 200);
+  assert.equal(db.store.get('GYM#gym-1|PROFILE').hasSubscription, true);
+  assert.equal(db.store.get('GYM#gym-1|PROFILE').subscriptionStatus, SAAS_SUBSCRIPTION_STATUS.ACTIVE);
+  assert.equal(db.store.get('GYM#gym-1|PROFILE').subscriptionPlanCode, SAAS_PLANS.BASIC);
+  assert.equal(db.store.get('USER#user-OWNER|PROFILE').hasSubscription, true);
+  assert.equal(db.store.get('USER#user-OWNER|PROFILE').subscriptionStatus, SAAS_SUBSCRIPTION_STATUS.ACTIVE);
+
+  const cancelRes = await cancelSubHandler({ docClient: db })(
+    authEvent({ role: ROLES.OWNER, headers: { 'Idempotency-Key': 'sync-can-1' }, body: {} })
+  );
+  assert.equal(cancelRes.statusCode, 200);
+  assert.equal(db.store.get('GYM#gym-1|PROFILE').hasSubscription, true);
+  assert.equal(db.store.get('GYM#gym-1|PROFILE').subscriptionStatus, SAAS_SUBSCRIPTION_STATUS.CANCELLED);
+  assert.equal(db.store.get('USER#user-OWNER|PROFILE').subscriptionStatus, SAAS_SUBSCRIPTION_STATUS.CANCELLED);
+
+  const haltBody = JSON.stringify({
+    event: 'subscription.halted',
+    payload: { subscription: { entity: { id: 'sub_HaltSync', notes: { gymId: 'gym-1' } } } },
+  });
+  const haltRes = await webhookHandler({ docClient: db })({
+    headers: { 'x-razorpay-signature': hmacHex(haltBody, process.env.RAZORPAY_WEBHOOK_SECRET), 'x-razorpay-event-id': 'evt_halt_1' },
+    body: haltBody,
+  });
+  assert.equal(haltRes.statusCode, 200);
+  assert.equal(db.store.get('GYM#gym-1|PROFILE').hasSubscription, false);
+  assert.equal(db.store.get('GYM#gym-1|PROFILE').subscriptionStatus, SAAS_SUBSCRIPTION_STATUS.HALTED);
+  assert.equal(db.store.get('USER#user-OWNER|PROFILE').hasSubscription, false);
+  assert.equal(db.store.get('USER#user-OWNER|PROFILE').subscriptionStatus, SAAS_SUBSCRIPTION_STATUS.HALTED);
+});
+
+test('editing subscriptionStatus directly on GymsTable (ACTIVE, PENDING, EXPIRED, NONE) immediately controls access without touching any other table', async () => {
+  process.env.ENFORCE_SAAS_SUBSCRIPTION = 'true';
+  try {
+    const db = createTransactionalDb([
+      ['GYM#gym-1|PROFILE', {
+        PK: 'GYM#gym-1',
+        SK: 'PROFILE',
+        entityType: ENTITY_TYPES.GYM,
+        gymId: 'gym-1',
+        gymName: 'Iron Forge',
+        subscriptionStatus: 'PENDING',
+      }],
+    ]);
+
+    // PENDING -> blocked with 402 and reported as PENDING in billing overview
+    await assert.rejects(
+      () => authorizeGymAccess({ docClient: db, userId: 'user-OWNER', gymId: 'gym-1' }),
+      (err) => err.statusCode === 402
+    );
+    const pendingOverview = parseBody(await getBillingHandler({ docClient: db })(authEvent({ role: ROLES.OWNER }))).data;
+    assert.equal(pendingOverview.subscription.status, SAAS_SUBSCRIPTION_STATUS.PENDING);
+    assert.equal(pendingOverview.subscription.hasActiveAccess, false);
+
+    // Owner switches subscriptionStatus directly in GymsTable to ACTIVE (even with no expiry date)
+    db.store.get('GYM#gym-1|PROFILE').subscriptionStatus = 'ACTIVE';
+    const allowed = await authorizeGymAccess({ docClient: db, userId: 'user-OWNER', gymId: 'gym-1' });
+    assert.equal(allowed.role, ROLES.OWNER);
+    const activeOverview = parseBody(await getBillingHandler({ docClient: db })(authEvent({ role: ROLES.OWNER }))).data;
+    assert.equal(activeOverview.subscription.status, SAAS_SUBSCRIPTION_STATUS.ACTIVE);
+    assert.equal(activeOverview.subscription.hasActiveAccess, true);
+
+    // Owner switches subscriptionStatus directly in GymsTable to EXPIRED (or NONE)
+    db.store.get('GYM#gym-1|PROFILE').subscriptionStatus = 'EXPIRED';
+    await assert.rejects(
+      () => authorizeGymAccess({ docClient: db, userId: 'user-OWNER', gymId: 'gym-1' }),
+      (err) => err.statusCode === 402
+    );
+    const expiredOverview = parseBody(await getBillingHandler({ docClient: db })(authEvent({ role: ROLES.OWNER }))).data;
+    assert.equal(expiredOverview.subscription.status, SAAS_SUBSCRIPTION_STATUS.EXPIRED);
+    assert.equal(expiredOverview.subscription.hasActiveAccess, false);
+  } finally {
+    delete process.env.ENFORCE_SAAS_SUBSCRIPTION;
+  }
 });

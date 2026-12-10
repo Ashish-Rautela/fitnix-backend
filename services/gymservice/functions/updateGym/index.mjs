@@ -5,7 +5,8 @@ import {
   buildUpdateExpression,
   formatGymProfile,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -28,14 +29,14 @@ import {
 
 const ALLOWED_GYM_STATUS = new Set([STATUS.ACTIVE, STATUS.INACTIVE]);
 
-async function syncGymNameToMemberships({ db, tableName, gymId, gymName, updatedAt }) {
+async function syncGymNameToMemberships({ db, gymsTableName, usersTableName, gymId, gymName, updatedAt }) {
   const userIds = [];
   let exclusiveStartKey;
 
   do {
     const res = await db.send(
       new QueryCommand({
-        TableName: tableName,
+        TableName: gymsTableName,
         KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
         ExpressionAttributeValues: {
           ':pk': `GYM#${gymId}`,
@@ -55,7 +56,7 @@ async function syncGymNameToMemberships({ db, tableName, gymId, gymName, updated
     userIds.map((userId) =>
       db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: usersTableName,
           Key: keys.userGym(userId, gymId),
           UpdateExpression: 'SET gymName = :gymName, updatedAt = :updatedAt',
           ConditionExpression: 'attribute_exists(PK)',
@@ -80,11 +81,12 @@ export function createHandler({ docClient } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const gymsTableName = getGymsTableName();
+    const usersTableName = getUsersTableName();
 
     const access = await authorizeGymAccess({
       docClient: db,
-      tableName,
+      usersTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: [ROLES.OWNER, ROLES.ADMIN],
@@ -93,7 +95,7 @@ export function createHandler({ docClient } = {}) {
     let existingRes;
     try {
       existingRes = await db.send(
-        new GetCommand({ TableName: tableName, Key: keys.gymProfile(gymId) })
+        new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })
       );
     } catch (err) {
       throw mapDynamoError(err);
@@ -159,7 +161,7 @@ export function createHandler({ docClient } = {}) {
     try {
       updatedRes = await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: gymsTableName,
           Key: keys.gymProfile(gymId),
           ...expr,
           ConditionExpression: 'attribute_exists(PK)',
@@ -170,7 +172,8 @@ export function createHandler({ docClient } = {}) {
       if (updates.gymName && updates.gymName !== existing.gymName) {
         await syncGymNameToMemberships({
           db,
-          tableName,
+          gymsTableName,
+          usersTableName,
           gymId,
           gymName: updates.gymName,
           updatedAt: now,

@@ -5,7 +5,8 @@ import {
   formatMember,
   formatMembershipRecord,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -17,7 +18,8 @@ export function createHandler({ docClient, secretsClient } = {}) {
   return withHandler(async (event) => {
     const memberAuth = await getMemberAuthContext(event, { secretsClient });
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
+    const gymsTableName = getGymsTableName();
 
     let memberRes;
     let gymRes;
@@ -26,19 +28,19 @@ export function createHandler({ docClient, secretsClient } = {}) {
       [memberRes, gymRes, historyRes] = await Promise.all([
         db.send(
           new GetCommand({
-            TableName: tableName,
+            TableName: membersTableName,
             Key: keys.member(memberAuth.gymId, memberAuth.memberId),
           })
         ),
         db.send(
           new GetCommand({
-            TableName: tableName,
+            TableName: gymsTableName,
             Key: keys.gymProfile(memberAuth.gymId),
           })
         ),
         db.send(
           new QueryCommand({
-            TableName: tableName,
+            TableName: membersTableName,
             KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
             ExpressionAttributeValues: {
               ':pk': `GYM#${memberAuth.gymId}`,

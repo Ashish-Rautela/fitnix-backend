@@ -68,7 +68,7 @@ export async function getRazorpayConfig({ secretsClient, requireWebhookSecret = 
     throw new AppError(
       503,
       ERROR_CODES.PAYMENT_GATEWAY_NOT_CONFIGURED,
-      'Razorpay credentials are not configured yet. Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.'
+      'Online payment gateway is currently unavailable. Please contact support.'
     );
   }
 
@@ -76,7 +76,7 @@ export async function getRazorpayConfig({ secretsClient, requireWebhookSecret = 
     throw new AppError(
       503,
       ERROR_CODES.PAYMENT_GATEWAY_NOT_CONFIGURED,
-      'Razorpay webhook secret is not configured.'
+      'Online payment gateway is currently unavailable. Please contact support.'
     );
   }
 

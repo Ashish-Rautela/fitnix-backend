@@ -5,7 +5,9 @@ import {
   buildUpdateExpression,
   formatStaff,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getStaffTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -37,11 +39,13 @@ export function createHandler({ docClient } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const staffTableName = getStaffTableName();
+    const usersTableName = getUsersTableName();
+    const gymsTableName = getGymsTableName();
 
     const access = await authorizeGymAccess({
       docClient: db,
-      tableName,
+      usersTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: [ROLES.OWNER, ROLES.ADMIN],
@@ -50,7 +54,7 @@ export function createHandler({ docClient } = {}) {
     let existingRes;
     try {
       existingRes = await db.send(
-        new GetCommand({ TableName: tableName, Key: keys.staff(gymId, staffId) })
+        new GetCommand({ TableName: staffTableName, Key: keys.staff(gymId, staffId) })
       );
     } catch (err) {
       throw mapDynamoError(err);
@@ -145,7 +149,7 @@ export function createHandler({ docClient } = {}) {
             TransactItems: [
               {
                 Update: {
-                  TableName: tableName,
+                  TableName: staffTableName,
                   Key: keys.staff(gymId, staffId),
                   ...expr,
                   ConditionExpression: 'attribute_exists(PK)',
@@ -153,7 +157,7 @@ export function createHandler({ docClient } = {}) {
               },
               {
                 Update: {
-                  TableName: tableName,
+                  TableName: usersTableName,
                   Key: keys.userGym(existing.linkedUserId, gymId),
                   UpdateExpression: 'SET #role = :role, #status = :status, updatedAt = :updatedAt',
                   ConditionExpression: 'attribute_exists(PK)',
@@ -167,7 +171,7 @@ export function createHandler({ docClient } = {}) {
               },
               {
                 Update: {
-                  TableName: tableName,
+                  TableName: gymsTableName,
                   Key: keys.gymUser(gymId, existing.linkedUserId),
                   UpdateExpression: 'SET #role = :role, #status = :status, updatedAt = :updatedAt',
                   ConditionExpression: 'attribute_exists(PK)',
@@ -189,7 +193,7 @@ export function createHandler({ docClient } = {}) {
 
       const updatedRes = await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: staffTableName,
           Key: keys.staff(gymId, staffId),
           ...expr,
           ConditionExpression: 'attribute_exists(PK)',
@@ -201,7 +205,7 @@ export function createHandler({ docClient } = {}) {
         await db
           .send(
             new UpdateCommand({
-              TableName: tableName,
+              TableName: staffTableName,
               Key: keys.staffInvite(gymId, existing.email),
               UpdateExpression: 'SET #role = :role, updatedAt = :updatedAt',
               ConditionExpression: 'attribute_exists(PK)',

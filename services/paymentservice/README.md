@@ -1,10 +1,10 @@
 # paymentservice
 
-Fitnix SaaS Billing (Razorpay) and Gym Member Fee Payment Ledger.
+Deadlift SaaS Billing (Razorpay) and Gym Member Fee Payment Ledger.
 
 ## Endpoints
 
-### Fitnix SaaS Billing (`fitnix-{stage}-saas-billing`)
+### Deadlift SaaS Billing (`fitnix-{stage}-saas-billing`)
 - `GET /gyms/{gymId}/billing` — Subscription status, plan catalog (Basic Rs. 499/mo + Premium Coming Soon), and SaaS payment history
 - `POST /gyms/{gymId}/billing/checkout` — Idempotent (`Idempotency-Key` required) Razorpay Subscription/Order creation using authoritative server pricing
 - `POST /gyms/{gymId}/billing/verify` — Constant-time HMAC-SHA256 verification + gateway payment verification + single-transaction ACID activation

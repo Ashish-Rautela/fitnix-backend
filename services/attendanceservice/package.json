@@ -1,5 +1,5 @@
 {
-  "name": "@fitnix/attendanceservice",
+  "name": "@deadlift/attendanceservice",
   "version": "0.1.0",
   "private": true,
   "type": "module",

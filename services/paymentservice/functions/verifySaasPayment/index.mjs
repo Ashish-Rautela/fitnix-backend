@@ -3,8 +3,9 @@ import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { ROLES } from '../../../_shared/constants/roles.mjs';
 import {
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
   getSaaSBillingTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -55,12 +56,13 @@ export function createHandler({
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const coreTableName = getGymCoreTableName();
+    const gymsTableName = getGymsTableName();
+    const usersTableName = getUsersTableName();
     const saasTableName = getSaaSBillingTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName: coreTableName,
+      usersTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: BILLING_ADMIN_ROLES,
@@ -273,6 +275,8 @@ export function createHandler({
       const result = await commitRazorpayPaymentTransaction({
         docClient: db,
         saasTableName,
+        gymsTableName,
+        usersTableName,
         gymId,
         checkoutIntent,
         paymentEntity,
@@ -282,7 +286,7 @@ export function createHandler({
         now,
       });
 
-      return ok(result, 'Fitnix Basic subscription verified and activated');
+      return ok(result, 'Deadlift Basic subscription verified and activated');
     } catch (err) {
       await releaseIdempotencyLock({
         docClient: db,

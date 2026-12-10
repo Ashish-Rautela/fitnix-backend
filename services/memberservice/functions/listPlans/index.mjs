@@ -3,7 +3,7 @@ import { MEMBER_READ_ROLES, STATUS } from '../../../_shared/constants/roles.mjs'
 import {
   formatPlan,
   getDocClient,
-  getGymCoreTableName,
+  getMembersTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import {
@@ -21,11 +21,10 @@ export function createHandler({ docClient } = {}) {
     const includeInactive = event?.queryStringParameters?.includeInactive === 'true';
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_READ_ROLES,
@@ -35,7 +34,7 @@ export function createHandler({ docClient } = {}) {
     try {
       result = await db.send(
         new QueryCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           KeyConditionExpression: 'PK = :pk AND begins_with(SK, :skPrefix)',
           ExpressionAttributeValues: {
             ':pk': `GYM#${gymId}`,

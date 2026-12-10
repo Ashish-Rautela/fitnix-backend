@@ -4,7 +4,7 @@ import { LEAD_STATUS, MEMBER_ADMIN_ROLES } from '../../../_shared/constants/role
 import {
   formatLead,
   getDocClient,
-  getGymCoreTableName,
+  getLeadsTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -24,11 +24,10 @@ export function createHandler({ docClient } = {}) {
     const leadId = getPathParam(event, 'leadId');
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const leadsTableName = getLeadsTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_ADMIN_ROLES,
@@ -37,7 +36,7 @@ export function createHandler({ docClient } = {}) {
     let existingRes;
     try {
       existingRes = await db.send(
-        new GetCommand({ TableName: tableName, Key: keys.lead(gymId, leadId) })
+        new GetCommand({ TableName: leadsTableName, Key: keys.lead(gymId, leadId) })
       );
     } catch (err) {
       throw mapDynamoError(err);
@@ -58,7 +57,7 @@ export function createHandler({ docClient } = {}) {
     try {
       await db.send(
         new DeleteCommand({
-          TableName: tableName,
+          TableName: leadsTableName,
           Key: keys.lead(gymId, leadId),
           ConditionExpression: 'attribute_exists(PK) AND #st <> :converted',
           ExpressionAttributeNames: { '#st': 'status' },

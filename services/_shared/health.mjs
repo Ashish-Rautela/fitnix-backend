@@ -9,7 +9,7 @@ export const handler = async (event) => ({
   },
   body: JSON.stringify({
     status: 'ok',
-    service: 'fitnix-backend',
+    service: 'deadlift-backend',
     stage: process.env.STAGE || 'prod',
     timestamp: new Date().toISOString(),
     requestId: event?.requestContext?.requestId ?? null,

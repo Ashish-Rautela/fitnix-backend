@@ -7,8 +7,8 @@ import {
   MEMBER_READ_ROLES,
 } from '../../../_shared/constants/roles.mjs';
 import {
+  getAttendanceTableName,
   getDocClient,
-  getGymCoreTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -39,7 +39,7 @@ function buildQrResponse(gymId, item) {
     gymId,
     qrCode: item.qrSecret,
     qrPayload: JSON.stringify({
-      type: 'FITNIX_CHECKIN',
+      type: 'DEADLIFT_CHECKIN',
       gymId,
       code: item.qrSecret,
     }),
@@ -60,11 +60,10 @@ export function createHandler({ docClient, generateSecret = () => randomBytes(24
     ).toUpperCase();
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const attendanceTableName = getAttendanceTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: method === 'GET' ? MEMBER_READ_ROLES : MEMBER_ADMIN_ROLES,
@@ -74,7 +73,7 @@ export function createHandler({ docClient, generateSecret = () => randomBytes(24
     try {
       existingRes = await db.send(
         new GetCommand({
-          TableName: tableName,
+          TableName: attendanceTableName,
           Key: keys.attendanceQr(gymId),
         })
       );
@@ -115,7 +114,7 @@ export function createHandler({ docClient, generateSecret = () => randomBytes(24
     try {
       await db.send(
         new PutCommand({
-          TableName: tableName,
+          TableName: attendanceTableName,
           Item: qrItem,
         })
       );

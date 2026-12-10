@@ -5,7 +5,8 @@ import { ENTITY_TYPES, ROLES, STATUS } from '../../../_shared/constants/roles.mj
 import {
   formatStaff,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getStaffTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -41,11 +42,11 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const staffTableName = getStaffTableName();
+    const gymsTableName = getGymsTableName();
 
     const access = await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: [ROLES.OWNER, ROLES.ADMIN],
@@ -102,7 +103,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     let gymRes;
     try {
       gymRes = await db.send(
-        new GetCommand({ TableName: tableName, Key: keys.gymProfile(gymId) })
+        new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })
       );
     } catch (err) {
       throw mapDynamoError(err);
@@ -160,14 +161,14 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
             TransactItems: [
               {
                 Put: {
-                  TableName: tableName,
+                  TableName: staffTableName,
                   Item: inviteItem,
                   ConditionExpression: 'attribute_not_exists(PK)',
                 },
               },
               {
                 Put: {
-                  TableName: tableName,
+                  TableName: staffTableName,
                   Item: staffItem,
                   ConditionExpression: 'attribute_not_exists(PK)',
                 },
@@ -178,7 +179,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       } else {
         await db.send(
           new PutCommand({
-            TableName: tableName,
+            TableName: staffTableName,
             Item: staffItem,
             ConditionExpression: 'attribute_not_exists(PK)',
           })

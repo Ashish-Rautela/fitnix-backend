@@ -22,6 +22,25 @@ export function getDocClient() {
   return cachedDocClient;
 }
 
+function resolveDomainTableName(envVarName) {
+  const tableName = process.env[envVarName] || process.env.GYM_CORE_TABLE;
+  if (!tableName) {
+    throw new AppError(
+      500,
+      ERROR_CODES.CONFIGURATION_ERROR,
+      `${envVarName} environment variable is not configured`
+    );
+  }
+  return tableName;
+}
+
+export const getUsersTableName = () => resolveDomainTableName('USERS_TABLE');
+export const getGymsTableName = () => resolveDomainTableName('GYMS_TABLE');
+export const getMembersTableName = () => resolveDomainTableName('MEMBERS_TABLE');
+export const getAttendanceTableName = () => resolveDomainTableName('ATTENDANCE_TABLE');
+export const getStaffTableName = () => resolveDomainTableName('STAFF_TABLE');
+export const getLeadsTableName = () => resolveDomainTableName('LEADS_TABLE');
+
 export function getGymCoreTableName() {
   const tableName = process.env.GYM_CORE_TABLE;
   if (!tableName) {
@@ -121,6 +140,10 @@ export function formatUserProfile(item) {
     authProvider: item.authProvider ?? null,
     onboardingCompleted: Boolean(item.onboardingCompleted),
     defaultGymId: item.defaultGymId ?? null,
+    hasSubscription: Boolean(item.hasSubscription),
+    subscriptionStatus: item.subscriptionStatus || SAAS_SUBSCRIPTION_STATUS.NONE,
+    subscriptionPlanCode: item.subscriptionPlanCode ?? null,
+    subscriptionExpiresAt: item.subscriptionExpiresAt ?? null,
     createdAt: item.createdAt ?? null,
     updatedAt: item.updatedAt ?? null,
   };
@@ -208,8 +231,9 @@ export function formatMembershipRecord(item) {
   };
 }
 
-export function formatGymProfile(item) {
+export function formatGymProfile(item, now = new Date()) {
   if (!item) return null;
+  const sub = formatSaasSubscription(item, now);
   return {
     gymId: item.gymId,
     gymName: item.gymName,
@@ -219,6 +243,10 @@ export function formatGymProfile(item) {
     description: item.description ?? null,
     operatingHours: item.operatingHours ?? null,
     status: item.status || STATUS.ACTIVE,
+    hasSubscription: sub.hasActiveAccess,
+    subscriptionStatus: sub.status,
+    subscriptionPlanCode: sub.planCode,
+    subscriptionExpiresAt: sub.currentPeriodEnd,
     createdAt: item.createdAt ?? null,
     updatedAt: item.updatedAt ?? null,
   };
@@ -313,7 +341,8 @@ export function formatPlan(item) {
 }
 
 /**
- * Formats a gym's Fitnix SaaS subscription record and resolves real-time active access.
+ * Resolves a gym's subscription state directly from its GymsTable PROFILE record
+ * (supports manual DynamoDB edits to subscriptionStatus as well as Razorpay billing periods).
  */
 export function formatSaasSubscription(item, now = new Date()) {
   if (!item) {
@@ -336,29 +365,45 @@ export function formatSaasSubscription(item, now = new Date()) {
   }
 
   const nowIso = now.toISOString();
-  const isWithinPeriod = Boolean(item.currentPeriodEnd && item.currentPeriodEnd > nowIso);
-  let effectiveStatus = item.status || SAAS_SUBSCRIPTION_STATUS.NONE;
-  if (effectiveStatus === SAAS_SUBSCRIPTION_STATUS.ACTIVE && !isWithinPeriod) {
+  const rawStatusValue = item.subscriptionStatus ?? item.status;
+  const rawStatus =
+    typeof rawStatusValue === 'string' && rawStatusValue.trim()
+      ? rawStatusValue.trim().toUpperCase()
+      : SAAS_SUBSCRIPTION_STATUS.NONE;
+
+  const periodStart = item.subscriptionStartedAt ?? item.currentPeriodStart ?? null;
+  const periodEnd = item.subscriptionExpiresAt ?? item.currentPeriodEnd ?? null;
+  const hasExpiryDate = typeof periodEnd === 'string' && periodEnd.trim().length > 0;
+  const isWithinPeriod = hasExpiryDate && periodEnd > nowIso;
+  const cancelAtPeriodEnd = Boolean(item.subscriptionCancelAtPeriodEnd ?? item.cancelAtPeriodEnd);
+
+  let effectiveStatus = rawStatus;
+  if (effectiveStatus === SAAS_SUBSCRIPTION_STATUS.ACTIVE && hasExpiryDate && !isWithinPeriod) {
+    effectiveStatus = SAAS_SUBSCRIPTION_STATUS.EXPIRED;
+  } else if (
+    effectiveStatus === SAAS_SUBSCRIPTION_STATUS.CANCELLED &&
+    hasExpiryDate &&
+    !isWithinPeriod
+  ) {
     effectiveStatus = SAAS_SUBSCRIPTION_STATUS.EXPIRED;
   }
 
   const hasActiveAccess =
-    isWithinPeriod &&
-    (effectiveStatus === SAAS_SUBSCRIPTION_STATUS.ACTIVE ||
-      (effectiveStatus === SAAS_SUBSCRIPTION_STATUS.CANCELLED && Boolean(item.cancelAtPeriodEnd)));
+    effectiveStatus === SAAS_SUBSCRIPTION_STATUS.ACTIVE ||
+    (effectiveStatus === SAAS_SUBSCRIPTION_STATUS.CANCELLED && cancelAtPeriodEnd);
 
   return {
-    planCode: item.planCode ?? null,
-    planName: item.planName ?? null,
+    planCode: item.subscriptionPlanCode ?? item.planCode ?? null,
+    planName: item.subscriptionPlanName ?? item.planName ?? null,
     status: effectiveStatus,
     hasActiveAccess,
-    currentPeriodStart: item.currentPeriodStart ?? null,
-    currentPeriodEnd: item.currentPeriodEnd ?? null,
-    billingMode: item.billingMode ?? null,
-    amountInr: item.amountInr ?? null,
-    currency: item.currency || 'INR',
-    autoRenew: Boolean(item.autoRenew),
-    cancelAtPeriodEnd: Boolean(item.cancelAtPeriodEnd),
+    currentPeriodStart: periodStart,
+    currentPeriodEnd: periodEnd,
+    billingMode: item.subscriptionBillingMode ?? item.billingMode ?? null,
+    amountInr: item.subscriptionAmountInr ?? item.amountInr ?? null,
+    currency: item.subscriptionCurrency || item.currency || 'INR',
+    autoRenew: Boolean(item.subscriptionAutoRenew ?? item.autoRenew),
+    cancelAtPeriodEnd,
     razorpaySubscriptionId: item.razorpaySubscriptionId ?? null,
     lastPaymentId: item.lastPaymentId ?? null,
     updatedAt: item.updatedAt ?? null,

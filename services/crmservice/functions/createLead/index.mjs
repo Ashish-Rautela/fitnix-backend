@@ -10,7 +10,9 @@ import {
 import {
   formatLead,
   getDocClient,
-  getGymCoreTableName,
+  getLeadsTableName,
+  getMembersTableName,
+  getStaffTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -41,11 +43,12 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const leadsTableName = getLeadsTableName();
+    const membersTableName = getMembersTableName();
+    const staffTableName = getStaffTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_WRITE_ROLES,
@@ -103,21 +106,21 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       const checks = [];
       if (interestedPlanId) {
         checks.push(
-          db.send(new GetCommand({ TableName: tableName, Key: keys.plan(gymId, interestedPlanId) })).then((r) => {
+          db.send(new GetCommand({ TableName: membersTableName, Key: keys.plan(gymId, interestedPlanId) })).then((r) => {
             if (!r?.Item) throw new AppError(404, ERROR_CODES.PLAN_NOT_FOUND, 'Interested plan not found');
           })
         );
       }
       if (assignedStaffId) {
         checks.push(
-          db.send(new GetCommand({ TableName: tableName, Key: keys.staff(gymId, assignedStaffId) })).then((r) => {
+          db.send(new GetCommand({ TableName: staffTableName, Key: keys.staff(gymId, assignedStaffId) })).then((r) => {
             if (!r?.Item) throw new AppError(404, ERROR_CODES.STAFF_NOT_FOUND, 'Assigned staff member not found');
           })
         );
       }
       if (referredByMemberId) {
         checks.push(
-          db.send(new GetCommand({ TableName: tableName, Key: keys.member(gymId, referredByMemberId) })).then((r) => {
+          db.send(new GetCommand({ TableName: membersTableName, Key: keys.member(gymId, referredByMemberId) })).then((r) => {
             if (!r?.Item) throw new AppError(404, ERROR_CODES.MEMBER_NOT_FOUND, 'Referring member not found');
           })
         );
@@ -155,7 +158,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     try {
       await db.send(
         new PutCommand({
-          TableName: tableName,
+          TableName: leadsTableName,
           Item: leadItem,
           ConditionExpression: 'attribute_not_exists(PK)',
         })

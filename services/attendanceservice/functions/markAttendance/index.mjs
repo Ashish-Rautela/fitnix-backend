@@ -11,8 +11,10 @@ import {
 } from '../../../_shared/constants/roles.mjs';
 import {
   formatAttendance,
+  getAttendanceTableName,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -36,11 +38,12 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const attendanceTableName = getAttendanceTableName();
+    const membersTableName = getMembersTableName();
+    const gymsTableName = getGymsTableName();
 
     const membership = await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_WRITE_ROLES,
@@ -67,13 +70,13 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       [memberRes, settingsRes] = await Promise.all([
         db.send(
           new GetCommand({
-            TableName: tableName,
+            TableName: membersTableName,
             Key: keys.member(gymId, memberId),
           })
         ),
         db.send(
           new GetCommand({
-            TableName: tableName,
+            TableName: gymsTableName,
             Key: keys.gymSettings(gymId),
           })
         ),
@@ -136,7 +139,7 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
     try {
       await db.send(
         new PutCommand({
-          TableName: tableName,
+          TableName: attendanceTableName,
           Item: attendanceItem,
           ConditionExpression: 'attribute_not_exists(PK)',
         })

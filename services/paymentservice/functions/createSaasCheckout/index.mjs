@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
-import { ENTITY_TYPES, ROLES, SAAS_PLANS } from '../../../_shared/constants/roles.mjs';
+import { ENTITY_TYPES, ROLES, SAAS_PLANS, SAAS_SUBSCRIPTION_STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   formatSaasSubscription,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
   getPlansTableName,
   getSaaSBillingTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -46,13 +47,14 @@ export function createHandler({
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const coreTableName = getGymCoreTableName();
+    const gymsTableName = getGymsTableName();
+    const usersTableName = getUsersTableName();
     const saasTableName = getSaaSBillingTableName();
     const plansTableName = getPlansTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName: coreTableName,
+      usersTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: BILLING_ADMIN_ROLES,
@@ -122,20 +124,19 @@ export function createHandler({
     }
 
     try {
-      const [subRes, gymRes, userRes] = await Promise.all([
-        db.send(new GetCommand({ TableName: saasTableName, Key: keys.saasSubscription(gymId) })),
-        db.send(new GetCommand({ TableName: coreTableName, Key: keys.gymProfile(gymId) })),
-        db.send(new GetCommand({ TableName: coreTableName, Key: keys.userProfile(auth.userId) })),
+      const [gymRes, userRes] = await Promise.all([
+        db.send(new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })),
+        db.send(new GetCommand({ TableName: usersTableName, Key: keys.userProfile(auth.userId) })),
       ]);
 
-      const currentSub = formatSaasSubscription(subRes?.Item, now);
+      const currentSub = formatSaasSubscription(gymRes?.Item, now);
       if (currentSub.hasActiveAccess && currentSub.currentPeriodEnd) {
         const msRemaining = new Date(currentSub.currentPeriodEnd).getTime() - now.getTime();
         if (msRemaining > EARLY_RENEWAL_WINDOW_DAYS * 86400 * 1000) {
           throw new AppError(
             409,
             ERROR_CODES.SUBSCRIPTION_ALREADY_ACTIVE,
-            `Fitnix ${currentSub.planName || 'Basic'} is already active until ${currentSub.currentPeriodEnd.slice(0, 10)}.`
+            `Deadlift ${currentSub.planName || 'Basic'} is already active until ${currentSub.currentPeriodEnd.slice(0, 10)}.`
           );
         }
       }
@@ -256,28 +257,47 @@ export function createHandler({
         ttl: Math.floor(now.getTime() / 1000) + 7 * 86400,
       };
 
-      await db.send(
-        new TransactWriteCommand({
-          TransactItems: [
-            {
-              Put: {
-                TableName: saasTableName,
-                Item: checkoutItem,
-                ConditionExpression: 'attribute_not_exists(PK)',
-              },
+      const transactItems = [
+        {
+          Put: {
+            TableName: saasTableName,
+            Item: checkoutItem,
+            ConditionExpression: 'attribute_not_exists(PK)',
+          },
+        },
+        buildCompleteIdempotencyTransactItem({
+          tableName: saasTableName,
+          recordKey: lock.recordKey,
+          requestHash: lock.requestHash,
+          statusCode: 201,
+          data: checkoutResponse,
+          message: 'Razorpay checkout created successfully',
+          nowIso,
+        }),
+      ];
+
+      if (gymRes?.Item && !currentSub.hasActiveAccess) {
+        transactItems.push({
+          Update: {
+            TableName: gymsTableName,
+            Key: keys.gymProfile(gymId),
+            UpdateExpression:
+              'SET subscriptionStatus = :pending, hasSubscription = :falseVal, subscriptionPlanCode = :planCode, subscriptionPlanName = :planName, updatedAt = :now',
+            ConditionExpression:
+              'attribute_exists(PK) AND (attribute_not_exists(subscriptionStatus) OR subscriptionStatus <> :active)',
+            ExpressionAttributeValues: {
+              ':pending': SAAS_SUBSCRIPTION_STATUS.PENDING,
+              ':falseVal': false,
+              ':planCode': planCode,
+              ':planName': planRecord.name,
+              ':active': SAAS_SUBSCRIPTION_STATUS.ACTIVE,
+              ':now': nowIso,
             },
-            buildCompleteIdempotencyTransactItem({
-              tableName: saasTableName,
-              recordKey: lock.recordKey,
-              requestHash: lock.requestHash,
-              statusCode: 201,
-              data: checkoutResponse,
-              message: 'Razorpay checkout created successfully',
-              nowIso,
-            }),
-          ],
-        })
-      );
+          },
+        });
+      }
+
+      await db.send(new TransactWriteCommand({ TransactItems: transactItems }));
 
       return created(checkoutResponse, 'Razorpay checkout created successfully');
     } catch (err) {

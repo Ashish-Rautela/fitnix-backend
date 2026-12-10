@@ -5,7 +5,7 @@ import {
   formatMember,
   formatMembershipRecord,
   getDocClient,
-  getGymCoreTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -24,11 +24,10 @@ export function createHandler({ docClient } = {}) {
     const memberId = getPathParam(event, 'memberId');
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_READ_ROLES,
@@ -40,13 +39,13 @@ export function createHandler({ docClient } = {}) {
       [result, historyRes] = await Promise.all([
         db.send(
           new GetCommand({
-            TableName: tableName,
+            TableName: membersTableName,
             Key: keys.member(gymId, memberId),
           })
         ),
         db.send(
           new QueryCommand({
-            TableName: tableName,
+            TableName: membersTableName,
             KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
             ExpressionAttributeValues: {
               ':pk': `GYM#${gymId}`,

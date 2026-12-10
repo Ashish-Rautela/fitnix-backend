@@ -124,6 +124,15 @@ jobs:
           fi
 
           PLANS_TABLE="fitnix-${DEPLOY_STAGE}-plans" node scripts/seed-plans.mjs
+          GYM_CORE_TABLE="fitnix-${DEPLOY_STAGE}-gym-core" \
+          USERS_TABLE="fitnix-${DEPLOY_STAGE}-users" \
+          GYMS_TABLE="fitnix-${DEPLOY_STAGE}-gyms" \
+          MEMBERS_TABLE="fitnix-${DEPLOY_STAGE}-members" \
+          ATTENDANCE_TABLE="fitnix-${DEPLOY_STAGE}-attendance" \
+          STAFF_TABLE="fitnix-${DEPLOY_STAGE}-staff" \
+          LEADS_TABLE="fitnix-${DEPLOY_STAGE}-leads" \
+          SAAS_BILLING_TABLE="fitnix-${DEPLOY_STAGE}-saas-billing" \
+          node scripts/migrate-to-domain-tables.mjs
 
       - name: Stage and validate Auth Service CloudFormation bundle
         if: steps.changes.outputs.identityservice == 'true'
@@ -141,7 +150,8 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
-              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "UsersTableName=fitnix-${DEPLOY_STAGE}-users" \
+              "GymsTableName=fitnix-${DEPLOY_STAGE}-gyms" \
               "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "CognitoDomainPrefix=${COGNITO_DOMAIN_PREFIX}" \
               "GoogleClientId=${GOOGLE_ID}" \
@@ -198,7 +208,9 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
-              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "GymsTableName=fitnix-${DEPLOY_STAGE}-gyms" \
+              "UsersTableName=fitnix-${DEPLOY_STAGE}-users" \
+              "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \
@@ -221,7 +233,9 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
-              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "MembersTableName=fitnix-${DEPLOY_STAGE}-members" \
+              "GymsTableName=fitnix-${DEPLOY_STAGE}-gyms" \
+              "UsersTableName=fitnix-${DEPLOY_STAGE}-users" \
               "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
@@ -245,7 +259,9 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
-              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "StaffTableName=fitnix-${DEPLOY_STAGE}-staff" \
+              "UsersTableName=fitnix-${DEPLOY_STAGE}-users" \
+              "GymsTableName=fitnix-${DEPLOY_STAGE}-gyms" \
               "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
@@ -269,7 +285,11 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
-              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "LeadsTableName=fitnix-${DEPLOY_STAGE}-leads" \
+              "MembersTableName=fitnix-${DEPLOY_STAGE}-members" \
+              "StaffTableName=fitnix-${DEPLOY_STAGE}-staff" \
+              "GymsTableName=fitnix-${DEPLOY_STAGE}-gyms" \
+              "UsersTableName=fitnix-${DEPLOY_STAGE}-users" \
               "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
@@ -293,7 +313,11 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
-              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "AttendanceTableName=fitnix-${DEPLOY_STAGE}-attendance" \
+              "MembersTableName=fitnix-${DEPLOY_STAGE}-members" \
+              "StaffTableName=fitnix-${DEPLOY_STAGE}-staff" \
+              "GymsTableName=fitnix-${DEPLOY_STAGE}-gyms" \
+              "UsersTableName=fitnix-${DEPLOY_STAGE}-users" \
               "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
@@ -317,7 +341,12 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
-              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
+              "MembersTableName=fitnix-${DEPLOY_STAGE}-members" \
+              "AttendanceTableName=fitnix-${DEPLOY_STAGE}-attendance" \
+              "StaffTableName=fitnix-${DEPLOY_STAGE}-staff" \
+              "LeadsTableName=fitnix-${DEPLOY_STAGE}-leads" \
+              "GymsTableName=fitnix-${DEPLOY_STAGE}-gyms" \
+              "UsersTableName=fitnix-${DEPLOY_STAGE}-users" \
               "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
@@ -346,9 +375,11 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --parameter-overrides \
               "Stage=${DEPLOY_STAGE}" \
-              "GymCoreTableName=fitnix-${DEPLOY_STAGE}-gym-core" \
               "SaaSBillingTableName=fitnix-${DEPLOY_STAGE}-saas-billing" \
               "PlansTableName=fitnix-${DEPLOY_STAGE}-plans" \
+              "UsersTableName=fitnix-${DEPLOY_STAGE}-users" \
+              "GymsTableName=fitnix-${DEPLOY_STAGE}-gyms" \
+              "MembersTableName=fitnix-${DEPLOY_STAGE}-members" \
               "FrontendOrigin=${FRONTEND_ORIGIN}" \
               "ExtraCorsOrigins=${EXTRA_CORS_ORIGINS}" \
               "IncludeLocalhost=${INCLUDE_LOCALHOST}" \

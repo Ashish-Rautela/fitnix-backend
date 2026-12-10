@@ -1,6 +1,6 @@
-# Fitnix Auth Service (`identityservice`)
+# Deadlift Auth Service (`identityservice`)
 
-Serverless authentication, onboarding, and multi-gym authorization microservice for Fitnix built on AWS Lambda (Node.js 20 ESM), Amazon Cognito User Pools, Google OAuth 2.0 federation, API Gateway HTTP API, and Amazon DynamoDB.
+Serverless authentication, onboarding, and multi-gym authorization microservice for Deadlift built on AWS Lambda (Node.js 20 ESM), Amazon Cognito User Pools, Google OAuth 2.0 federation, API Gateway HTTP API, and Amazon DynamoDB.
 
 ---
 
@@ -79,7 +79,7 @@ Google OAuth credentials are **not** generated automatically and must be configu
 
 1. **Create a Google Cloud Project & OAuth Consent Screen:**
    - Open [Google Cloud Console](https://console.cloud.google.com/) → **APIs & Services → OAuth consent screen**.
-   - Choose **External**, fill in App Name (`Fitnix`), support email, and developer contact email.
+   - Choose **External**, fill in App Name (`Deadlift`), support email, and developer contact email.
    - Add scopes: `openid`, `email`, `profile`.
    - Add your Cognito domain root (`amazoncognito.com`) under **Authorized domains** if using custom/hosted domain verification.
 2. **Create OAuth 2.0 Client ID:**

@@ -4,7 +4,8 @@ import { STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   formatMember,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -35,14 +36,15 @@ export function createHandler({ docClient, secretsClient } = {}) {
         : null;
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
+    const gymsTableName = getGymsTableName();
     const phoneKey = normalizePhoneKey(phone);
 
     let result;
     try {
       result = await db.send(
         new QueryCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           IndexName: 'GSI1',
           KeyConditionExpression: 'GSI1PK = :pk',
           ExpressionAttributeValues: {
@@ -62,7 +64,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
     for (const member of candidates) {
       const valid = await verifyMemberPassword({
         docClient: db,
-        tableName,
+        gymsTableName,
         member,
         password: body.password,
       });
@@ -82,7 +84,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
           let gymName = null;
           try {
             const gymRes = await db.send(
-              new GetCommand({ TableName: tableName, Key: keys.gymProfile(m.gymId) })
+              new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(m.gymId) })
             );
             gymName = gymRes?.Item?.gymName || null;
           } catch {

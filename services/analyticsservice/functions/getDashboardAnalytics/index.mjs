@@ -9,8 +9,11 @@ import {
 } from '../../../_shared/constants/roles.mjs';
 import {
   formatMember,
+  getAttendanceTableName,
   getDocClient,
-  getGymCoreTableName,
+  getLeadsTableName,
+  getMembersTableName,
+  getStaffTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import {
@@ -347,11 +350,13 @@ export function createHandler({ docClient, getNow = () => new Date() } = {}) {
     }
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
+    const attendanceTableName = getAttendanceTableName();
+    const staffTableName = getStaffTableName();
+    const leadsTableName = getLeadsTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_READ_ROLES,
@@ -372,12 +377,12 @@ export function createHandler({ docClient, getNow = () => new Date() } = {}) {
     try {
       [memberItems, planItems, membershipItems, attendanceItems, staffItems, leadItems] =
         await Promise.all([
-          queryPartitionPrefix(db, tableName, pk, 'MEMBER#'),
-          queryPartitionPrefix(db, tableName, pk, 'PLAN#'),
-          queryPartitionPrefix(db, tableName, pk, 'MEMBERSHIP#'),
-          queryAttendanceWindow(db, tableName, pk, attendanceStartIso, todayIso),
-          queryPartitionPrefix(db, tableName, pk, 'STAFF#'),
-          queryPartitionPrefix(db, tableName, pk, 'LEAD#'),
+          queryPartitionPrefix(db, membersTableName, pk, 'MEMBER#'),
+          queryPartitionPrefix(db, membersTableName, pk, 'PLAN#'),
+          queryPartitionPrefix(db, membersTableName, pk, 'MEMBERSHIP#'),
+          queryAttendanceWindow(db, attendanceTableName, pk, attendanceStartIso, todayIso),
+          queryPartitionPrefix(db, staffTableName, pk, 'STAFF#'),
+          queryPartitionPrefix(db, leadsTableName, pk, 'LEAD#'),
         ]);
     } catch (err) {
       throw mapDynamoError(err);

@@ -2,7 +2,7 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { GetCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../constants/errors.mjs';
-import { keys, mapDynamoError } from '../database/dynamo.mjs';
+import { getGymsTableName, keys, mapDynamoError } from '../database/dynamo.mjs';
 import { AppError } from './response.mjs';
 
 const SCRYPT_KEYLEN = 64;
@@ -180,13 +180,18 @@ export function resetMemberJwtSecretCache() {
  * Resolves a gym's default member password hash:
  * uses custom SETTINGS.defaultMemberPasswordHash if set, else hashes GYM#PROFILE.gymName.
  */
-export async function resolveGymDefaultPassword({ docClient, tableName, gymId }) {
+export async function resolveGymDefaultPassword({
+  docClient,
+  tableName,
+  gymsTableName = tableName || getGymsTableName(),
+  gymId,
+}) {
   let settingsRes;
   let profileRes;
   try {
     [settingsRes, profileRes] = await Promise.all([
-      docClient.send(new GetCommand({ TableName: tableName, Key: keys.gymSettings(gymId) })),
-      docClient.send(new GetCommand({ TableName: tableName, Key: keys.gymProfile(gymId) })),
+      docClient.send(new GetCommand({ TableName: gymsTableName, Key: keys.gymSettings(gymId) })),
+      docClient.send(new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })),
     ]);
   } catch (err) {
     throw mapDynamoError(err);
@@ -225,7 +230,13 @@ export async function resolveGymDefaultPassword({ docClient, tableName, gymId })
  * Verifies a member's password against either their personal password (once changed)
  * or the gym's current active default password when mustChangePassword is true.
  */
-export async function verifyMemberPassword({ docClient, tableName, member, password }) {
+export async function verifyMemberPassword({
+  docClient,
+  tableName,
+  gymsTableName = tableName || getGymsTableName(),
+  member,
+  password,
+}) {
   if (!member || typeof password !== 'string' || password.length === 0) {
     return false;
   }
@@ -236,7 +247,7 @@ export async function verifyMemberPassword({ docClient, tableName, member, passw
 
   const defaultCreds = await resolveGymDefaultPassword({
     docClient,
-    tableName,
+    gymsTableName,
     gymId: member.gymId,
   });
 

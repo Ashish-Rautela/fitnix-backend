@@ -6,9 +6,12 @@ Parameters:
   Stage:
     Type: String
     Default: dev
-  GymCoreTableName:
+  UsersTableName:
     Type: String
-    Default: fitnix-dev-gym-core
+    Default: fitnix-dev-users
+  GymsTableName:
+    Type: String
+    Default: fitnix-dev-gyms
   SaaSBillingTableName:
     Type: String
     Default: fitnix-dev-saas-billing
@@ -104,7 +107,8 @@ Globals:
     Environment:
       Variables:
         STAGE: !Ref Stage
-        GYM_CORE_TABLE: !Ref GymCoreTableName
+        USERS_TABLE: !Ref UsersTableName
+        GYMS_TABLE: !Ref GymsTableName
         SAAS_BILLING_TABLE: !Ref SaaSBillingTableName
         COGNITO_USER_POOL_ID: !Ref CognitoUserPool
         COGNITO_CLIENT_ID: !Ref CognitoUserPoolClient
@@ -133,7 +137,7 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
-        - PolicyName: GymCoreTableLeastPrivilege
+        - PolicyName: IdentityDomainTablesLeastPrivilege
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
@@ -144,7 +148,17 @@ Resources:
                   - dynamodb:UpdateItem
                   - dynamodb:Query
                   - dynamodb:ConditionCheckItem
-                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${UsersTableName}
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:ConditionCheckItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymsTableName}
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SaaSBillingTableName}
 
   IdentityHttpApi:
     Type: AWS::Serverless::HttpApi

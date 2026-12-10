@@ -8,7 +8,6 @@ import {
 import {
   formatMemberPayment,
   getDocClient,
-  getGymCoreTableName,
   getSaaSBillingTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -64,12 +63,10 @@ export function createHandler({ docClient } = {}) {
     const body = event?.body ? parseJsonBody(event) : {};
 
     const db = docClient || getDocClient();
-    const coreTableName = getGymCoreTableName();
     const saasTableName = getSaaSBillingTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName: coreTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_ADMIN_ROLES,

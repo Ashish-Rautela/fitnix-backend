@@ -6,9 +6,21 @@ Parameters:
   Stage:
     Type: String
     Default: dev
-  GymCoreTableName:
+  LeadsTableName:
     Type: String
-    Default: fitnix-dev-gym-core
+    Default: fitnix-dev-leads
+  MembersTableName:
+    Type: String
+    Default: fitnix-dev-members
+  StaffTableName:
+    Type: String
+    Default: fitnix-dev-staff
+  GymsTableName:
+    Type: String
+    Default: fitnix-dev-gyms
+  UsersTableName:
+    Type: String
+    Default: fitnix-dev-users
   SaaSBillingTableName:
     Type: String
     Default: fitnix-dev-saas-billing
@@ -40,7 +52,11 @@ Globals:
     Environment:
       Variables:
         STAGE: !Ref Stage
-        GYM_CORE_TABLE: !Ref GymCoreTableName
+        LEADS_TABLE: !Ref LeadsTableName
+        MEMBERS_TABLE: !Ref MembersTableName
+        STAFF_TABLE: !Ref StaffTableName
+        GYMS_TABLE: !Ref GymsTableName
+        USERS_TABLE: !Ref UsersTableName
         SAAS_BILLING_TABLE: !Ref SaaSBillingTableName
         ENFORCE_SAAS_SUBSCRIPTION: "true"
         COGNITO_CLIENT_ID:
@@ -82,13 +98,20 @@ Resources:
                   - dynamodb:DeleteItem
                   - dynamodb:Query
                   - dynamodb:ConditionCheckItem
-                Resource:
-                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}
-                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymCoreTableName}/index/*
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${LeadsTableName}
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:ConditionCheckItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MembersTableName}
               - Effect: Allow
                 Action:
                   - dynamodb:GetItem
                 Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StaffTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GymsTableName}
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${UsersTableName}
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SaaSBillingTableName}
 
   CrmCognitoAuthorizer:

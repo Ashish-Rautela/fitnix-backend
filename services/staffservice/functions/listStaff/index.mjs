@@ -6,7 +6,7 @@ import {
   encodeCursor,
   formatStaff,
   getDocClient,
-  getGymCoreTableName,
+  getStaffTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import {
@@ -24,11 +24,10 @@ export function createHandler({ docClient } = {}) {
     const qs = event?.queryStringParameters || {};
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const staffTableName = getStaffTableName();
 
     const access = await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: ROLE_LIST,
@@ -71,7 +70,7 @@ export function createHandler({ docClient } = {}) {
       do {
         const res = await db.send(
           new QueryCommand({
-            TableName: tableName,
+            TableName: staffTableName,
             KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
             ExpressionAttributeValues: {
               ':pk': pk,

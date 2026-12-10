@@ -2,7 +2,7 @@ import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import {
   formatUserGym,
   getDocClient,
-  getGymCoreTableName,
+  getUsersTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import { getAuthContext, withHandler } from '../../../_shared/middleware/auth.mjs';
@@ -12,13 +12,13 @@ export function createHandler({ docClient } = {}) {
   return withHandler(async (event) => {
     const auth = getAuthContext(event);
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const usersTableName = getUsersTableName();
 
     let result;
     try {
       result = await db.send(
         new QueryCommand({
-          TableName: tableName,
+          TableName: usersTableName,
           KeyConditionExpression: 'PK = :pk AND begins_with(SK, :skPrefix)',
           ExpressionAttributeValues: {
             ':pk': `USER#${auth.userId}`,

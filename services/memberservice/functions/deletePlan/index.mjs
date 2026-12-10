@@ -3,7 +3,7 @@ import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { MEMBER_ADMIN_ROLES, STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   getDocClient,
-  getGymCoreTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -22,11 +22,10 @@ export function createHandler({ docClient } = {}) {
     const planId = getPathParam(event, 'planId');
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const membersTableName = getMembersTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_ADMIN_ROLES,
@@ -35,7 +34,7 @@ export function createHandler({ docClient } = {}) {
     try {
       await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           Key: keys.plan(gymId, planId),
           UpdateExpression: 'SET #st = :inactive, updatedAt = :now, updatedBy = :by',
           ConditionExpression: 'attribute_exists(PK)',

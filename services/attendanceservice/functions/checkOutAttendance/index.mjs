@@ -3,8 +3,8 @@ import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { MEMBER_WRITE_ROLES } from '../../../_shared/constants/roles.mjs';
 import {
   formatAttendance,
+  getAttendanceTableName,
   getDocClient,
-  getGymCoreTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import {
@@ -28,11 +28,10 @@ export function createHandler({ docClient } = {}) {
     const body = parseJsonBody(event);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const attendanceTableName = getAttendanceTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_WRITE_ROLES,
@@ -50,7 +49,7 @@ export function createHandler({ docClient } = {}) {
     try {
       queryRes = await db.send(
         new QueryCommand({
-          TableName: tableName,
+          TableName: attendanceTableName,
           IndexName: 'GSI1',
           KeyConditionExpression: 'GSI1PK = :gpk AND begins_with(GSI1SK, :datePrefix)',
           ExpressionAttributeValues: {
@@ -88,7 +87,7 @@ export function createHandler({ docClient } = {}) {
     try {
       updatedRes = await db.send(
         new UpdateCommand({
-          TableName: tableName,
+          TableName: attendanceTableName,
           Key: { PK: target.PK, SK: target.SK },
           UpdateExpression: 'SET checkedOutAt = :now, checkedOutBy = :uid',
           ConditionExpression: 'attribute_exists(PK) AND attribute_not_exists(checkedOutAt)',

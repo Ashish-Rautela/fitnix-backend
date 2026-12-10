@@ -1,7 +1,7 @@
 # gymservice
 
 ## Layout
-Strictly function-oriented layout matching all Fitnix microservices:
+Strictly function-oriented layout matching all Deadlift microservices:
 ```text
 gymservice/
 ├── package.json

@@ -4,8 +4,9 @@ import { ROLES, SAAS_SUBSCRIPTION_STATUS } from '../../../_shared/constants/role
 import {
   formatSaasSubscription,
   getDocClient,
-  getGymCoreTableName,
+  getGymsTableName,
   getSaaSBillingTableName,
+  getUsersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -14,6 +15,7 @@ import {
   getAuthContext,
   withHandler,
 } from '../../../_shared/middleware/auth.mjs';
+import { buildUserSubscriptionSyncItem } from '../../../_shared/utils/billing.mjs';
 import {
   acquireIdempotencyLock,
   buildCompleteIdempotencyTransactItem,
@@ -38,12 +40,13 @@ export function createHandler({
     const body = event?.body ? parseJsonBody(event) : {};
 
     const db = docClient || getDocClient();
-    const coreTableName = getGymCoreTableName();
+    const gymsTableName = getGymsTableName();
+    const usersTableName = getUsersTableName();
     const saasTableName = getSaaSBillingTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName: coreTableName,
+      usersTableName,
       userId: auth.userId,
       gymId,
       allowedRoles: BILLING_ADMIN_ROLES,
@@ -70,13 +73,13 @@ export function createHandler({
     }
 
     try {
-      const subRes = await db.send(
+      const gymRes = await db.send(
         new GetCommand({
-          TableName: saasTableName,
-          Key: keys.saasSubscription(gymId),
+          TableName: gymsTableName,
+          Key: keys.gymProfile(gymId),
         })
       );
-      const existing = subRes?.Item;
+      const existing = gymRes?.Item;
       const formatted = formatSaasSubscription(existing, now);
 
       if (!existing || formatted.status !== SAAS_SUBSCRIPTION_STATUS.ACTIVE) {
@@ -87,7 +90,7 @@ export function createHandler({
         );
       }
 
-      if (existing.billingMode === 'SUBSCRIPTION' && existing.razorpaySubscriptionId) {
+      if (formatted.billingMode === 'SUBSCRIPTION' && existing.razorpaySubscriptionId) {
         const config = await getRazorpayConfig({ secretsClient });
         const razorpay =
           injectedRazorpay ||
@@ -102,46 +105,67 @@ export function createHandler({
       }
 
       const nowIso = now.toISOString();
-      const updatedItem = {
+      const updatedGymItem = {
         ...existing,
-        status: SAAS_SUBSCRIPTION_STATUS.CANCELLED,
-        autoRenew: false,
-        cancelAtPeriodEnd: true,
-        cancelledAt: nowIso,
-        cancelledByUserId: auth.userId,
+        subscriptionStatus: SAAS_SUBSCRIPTION_STATUS.CANCELLED,
+        subscriptionAutoRenew: false,
+        subscriptionCancelAtPeriodEnd: true,
+        subscriptionCancelledAt: nowIso,
+        subscriptionCancelledByUserId: auth.userId,
         updatedAt: nowIso,
       };
+      const cancelledSub = formatSaasSubscription(updatedGymItem, now);
       const resultPayload = {
-        subscription: formatSaasSubscription(updatedItem, now),
+        subscription: cancelledSub,
       };
 
-      await db.send(
-        new TransactWriteCommand({
-          TransactItems: [
-            {
-              Put: {
-                TableName: saasTableName,
-                Item: updatedItem,
-                ConditionExpression: 'updatedAt = :prevUpdatedAt AND #st = :active',
-                ExpressionAttributeNames: { '#st': 'status' },
-                ExpressionAttributeValues: {
-                  ':prevUpdatedAt': existing.updatedAt,
-                  ':active': SAAS_SUBSCRIPTION_STATUS.ACTIVE,
-                },
-              },
+      const userSyncItem = await buildUserSubscriptionSyncItem({
+        docClient: db,
+        usersTableName,
+        userId: existing.ownerId || existing.subscriptionActivatedByUserId || auth.userId,
+        subscription: cancelledSub,
+        nowIso,
+      });
+
+      const transactItems = [
+        {
+          Update: {
+            TableName: gymsTableName,
+            Key: keys.gymProfile(gymId),
+            UpdateExpression:
+              'SET subscriptionStatus = :cancelled, hasSubscription = :hasSub, subscriptionAutoRenew = :falseVal, subscriptionCancelAtPeriodEnd = :trueVal, subscriptionCancelledAt = :now, subscriptionCancelledByUserId = :by, updatedAt = :now',
+            ConditionExpression:
+              existing.updatedAt !== undefined
+                ? 'updatedAt = :prevUpdatedAt AND subscriptionStatus = :active'
+                : 'attribute_exists(PK) AND subscriptionStatus = :active',
+            ExpressionAttributeValues: {
+              ...(existing.updatedAt !== undefined ? { ':prevUpdatedAt': existing.updatedAt } : {}),
+              ':active': SAAS_SUBSCRIPTION_STATUS.ACTIVE,
+              ':cancelled': SAAS_SUBSCRIPTION_STATUS.CANCELLED,
+              ':hasSub': cancelledSub.hasActiveAccess,
+              ':falseVal': false,
+              ':trueVal': true,
+              ':by': auth.userId,
+              ':now': nowIso,
             },
-            buildCompleteIdempotencyTransactItem({
-              tableName: saasTableName,
-              recordKey: lock.recordKey,
-              requestHash: lock.requestHash,
-              statusCode: 200,
-              data: resultPayload,
-              message: 'Subscription will cancel at the end of the current billing period',
-              nowIso,
-            }),
-          ],
-        })
-      );
+          },
+        },
+        buildCompleteIdempotencyTransactItem({
+          tableName: saasTableName,
+          recordKey: lock.recordKey,
+          requestHash: lock.requestHash,
+          statusCode: 200,
+          data: resultPayload,
+          message: 'Subscription will cancel at the end of the current billing period',
+          nowIso,
+        }),
+      ];
+
+      if (userSyncItem) {
+        transactItems.push(userSyncItem);
+      }
+
+      await db.send(new TransactWriteCommand({ TransactItems: transactItems }));
 
       return ok(
         resultPayload,

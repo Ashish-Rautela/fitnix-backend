@@ -2,8 +2,9 @@ import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import { MEMBER_READ_ROLES } from '../../../_shared/constants/roles.mjs';
 import {
+  getAttendanceTableName,
   getDocClient,
-  getGymCoreTableName,
+  getMembersTableName,
   keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
@@ -33,11 +34,11 @@ export function createHandler({ docClient } = {}) {
     const qs = event?.queryStringParameters || {};
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const attendanceTableName = getAttendanceTableName();
+    const membersTableName = getMembersTableName();
 
     await authorizeGymAccess({
       docClient: db,
-      tableName,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_READ_ROLES,
@@ -58,7 +59,7 @@ export function createHandler({ docClient } = {}) {
     try {
       memberRes = await db.send(
         new GetCommand({
-          TableName: tableName,
+          TableName: membersTableName,
           Key: keys.member(gymId, memberId),
         })
       );
@@ -77,7 +78,7 @@ export function createHandler({ docClient } = {}) {
       try {
         res = await db.send(
           new QueryCommand({
-            TableName: tableName,
+            TableName: attendanceTableName,
             IndexName: 'GSI1',
             KeyConditionExpression: 'GSI1PK = :pk AND GSI1SK BETWEEN :startSk AND :endSk',
             ExpressionAttributeValues: {

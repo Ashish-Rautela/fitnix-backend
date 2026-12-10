@@ -10,6 +10,7 @@ import {
   formatSaasPayment,
   formatSaasPlan,
   formatSaasSubscription,
+  getGymsTableName,
   keys,
   mapDynamoError,
 } from '../database/dynamo.mjs';
@@ -269,13 +270,55 @@ export async function findCheckoutByRazorpayEntity(db, saasTableName, razorpayEn
   return (res?.Items || []).find((item) => item.entityType === ENTITY_TYPES.SAAS_CHECKOUT) || null;
 }
 
+export async function buildUserSubscriptionSyncItem({
+  docClient,
+  usersTableName = process.env.USERS_TABLE || process.env.GYM_CORE_TABLE || null,
+  userId,
+  subscription,
+  nowIso,
+}) {
+  if (!usersTableName || !userId) return null;
+
+  let userProfile = null;
+  try {
+    const userRes = await docClient.send(
+      new GetCommand({ TableName: usersTableName, Key: keys.userProfile(userId) })
+    );
+    userProfile = userRes?.Item || null;
+  } catch {
+    userProfile = null;
+  }
+
+  if (!userProfile) return null;
+
+  return {
+    Update: {
+      TableName: usersTableName,
+      Key: keys.userProfile(userId),
+      UpdateExpression:
+        'SET hasSubscription = :hasSub, subscriptionStatus = :subStatus, subscriptionPlanCode = :subPlan, subscriptionExpiresAt = :subExp, updatedAt = :now',
+      ConditionExpression: 'attribute_exists(PK)',
+      ExpressionAttributeValues: {
+        ':hasSub': Boolean(subscription?.hasActiveAccess),
+        ':subStatus': subscription?.status || SAAS_SUBSCRIPTION_STATUS.NONE,
+        ':subPlan': subscription?.planCode ?? null,
+        ':subExp': subscription?.currentPeriodEnd ?? null,
+        ':now': nowIso,
+      },
+    },
+  };
+}
+
 /**
- * Executes a single ACID DynamoDB transaction activating/extending a gym's plan,
- * using the exact authoritative amount/currency locked on checkoutIntent or planRecord.
+ * Executes a single ACID DynamoDB transaction activating/extending a gym's subscription
+ * directly on GymsTable (PK: GYM#<gymId>, SK: PROFILE), recording the ledger in SaaSBillingTable,
+ * and syncing owner visibility fields onto UsersTable.
  */
 export async function commitRazorpayPaymentTransaction({
   docClient,
   saasTableName,
+  gymsTableName = getGymsTableName(),
+  usersTableName = process.env.USERS_TABLE || process.env.GYM_CORE_TABLE || null,
   gymId,
   checkoutIntent = null,
   planRecord = null,
@@ -290,33 +333,34 @@ export async function commitRazorpayPaymentTransaction({
   const claimKey = keys.razorpayPaymentClaim(paymentEntity.id);
 
   let existingClaimRes;
-  let existingSubRes;
+  let gymProfileRes;
   try {
-    [existingClaimRes, existingSubRes] = await Promise.all([
+    [existingClaimRes, gymProfileRes] = await Promise.all([
       docClient.send(new GetCommand({ TableName: saasTableName, Key: claimKey })),
-      docClient.send(new GetCommand({ TableName: saasTableName, Key: keys.saasSubscription(gymId) })),
+      docClient.send(new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })),
     ]);
   } catch (err) {
     throw mapDynamoError(err);
   }
 
-  const existingSub = existingSubRes?.Item || null;
+  const gymProfile = gymProfileRes?.Item || null;
+  const existingSub = formatSaasSubscription(gymProfile, now);
   const planCode =
-    checkoutIntent?.planCode || planRecord?.planCode || existingSub?.planCode || SAAS_PLANS.BASIC;
+    checkoutIntent?.planCode || planRecord?.planCode || existingSub.planCode || SAAS_PLANS.BASIC;
   const planName =
-    checkoutIntent?.planName || planRecord?.name || existingSub?.planName || BILLING_PLANS.BASIC.name;
+    checkoutIntent?.planName || planRecord?.name || existingSub.planName || BILLING_PLANS.BASIC.name;
   const currency =
-    checkoutIntent?.currency || planRecord?.currency || existingSub?.currency || 'INR';
+    checkoutIntent?.currency || planRecord?.currency || existingSub.currency || 'INR';
   const expectedAmountPaise = Number(
     checkoutIntent?.amountPaise ??
       planRecord?.amountPaise ??
-      existingSub?.amountPaise ??
+      gymProfile?.subscriptionAmountPaise ??
       BASIC_PLAN_AMOUNT_PAISE
   );
   const expectedPriceInr = Number(
     checkoutIntent?.amountInr ??
       planRecord?.priceInr ??
-      existingSub?.amountInr ??
+      existingSub.amountInr ??
       expectedAmountPaise / 100
   );
   const periodDays = Number(
@@ -324,11 +368,10 @@ export async function commitRazorpayPaymentTransaction({
   );
 
   if (existingClaimRes?.Item) {
-    const currentFormattedSub = formatSaasSubscription(existingSub, now);
     const snapshot = {
       alreadyCommitted: true,
-      subscription: currentFormattedSub,
-      payment: existingSub?.lastPaymentSnapshot || {
+      subscription: existingSub,
+      payment: gymProfile?.lastPaymentSnapshot || {
         paymentId: paymentEntity.id,
         gymId,
         planCode,
@@ -376,11 +419,19 @@ export async function commitRazorpayPaymentTransaction({
   const razorpaySubscriptionId =
     checkoutIntent?.razorpaySubscriptionId ||
     subscriptionEntity?.id ||
-    existingSub?.razorpaySubscriptionId ||
+    existingSub.razorpaySubscriptionId ||
     null;
+  const razorpayPlanId =
+    checkoutIntent?.razorpayPlanId || gymProfile?.razorpayPlanId || null;
   const razorpayOrderId = checkoutIntent?.razorpayOrderId || paymentEntity.order_id || null;
   const receiptNumber =
-    checkoutIntent?.receipt || `FITNIX-${gymId.slice(0, 8).toUpperCase()}-${nowIso.slice(0, 10)}`;
+    checkoutIntent?.receipt || `DEADLIFT-${gymId.slice(0, 8).toUpperCase()}-${nowIso.slice(0, 10)}`;
+  const activatedByUserId =
+    paidByUserId ||
+    checkoutIntent?.userId ||
+    gymProfile?.subscriptionActivatedByUserId ||
+    gymProfile?.ownerId ||
+    null;
 
   const paymentRecord = {
     ...keys.saasPayment(gymId, nowIso, paymentEntity.id),
@@ -403,44 +454,55 @@ export async function commitRazorpayPaymentTransaction({
     razorpaySubscriptionId,
     periodStart,
     periodEnd,
-    paidByUserId: paidByUserId || checkoutIntent?.userId || existingSub?.activatedByUserId || null,
+    paidByUserId: activatedByUserId,
     paidAt: nowIso,
     createdAt: nowIso,
   };
 
   const formattedPayment = formatSaasPayment(paymentRecord);
 
-  const nextSubscriptionItem = {
-    ...keys.saasSubscription(gymId),
-    entityType: ENTITY_TYPES.SAAS_SUBSCRIPTION,
-    gymId,
-    planCode,
-    planName,
-    status: SAAS_SUBSCRIPTION_STATUS.ACTIVE,
-    currentPeriodStart: periodStart,
-    currentPeriodEnd: periodEnd,
-    billingMode,
-    amountInr: expectedPriceInr,
-    amountPaise: expectedAmountPaise,
-    currency,
-    autoRenew: billingMode === 'SUBSCRIPTION',
-    cancelAtPeriodEnd: false,
+  const nextGymSubFields = {
+    hasSubscription: true,
+    subscriptionStatus: SAAS_SUBSCRIPTION_STATUS.ACTIVE,
+    subscriptionPlanCode: planCode,
+    subscriptionPlanName: planName,
+    subscriptionStartedAt: periodStart,
+    subscriptionExpiresAt: periodEnd,
+    subscriptionBillingMode: billingMode,
+    subscriptionAmountInr: expectedPriceInr,
+    subscriptionAmountPaise: expectedAmountPaise,
+    subscriptionCurrency: currency,
+    subscriptionAutoRenew: billingMode === 'SUBSCRIPTION',
+    subscriptionCancelAtPeriodEnd: false,
     razorpaySubscriptionId,
-    razorpayPlanId: checkoutIntent?.razorpayPlanId || existingSub?.razorpayPlanId || null,
+    razorpayPlanId,
     lastPaymentId: paymentEntity.id,
     lastPaymentSnapshot: formattedPayment,
-    activatedByUserId:
-      paidByUserId || checkoutIntent?.userId || existingSub?.activatedByUserId || null,
-    createdAt: existingSub?.createdAt || nowIso,
+    subscriptionActivatedByUserId: activatedByUserId,
     updatedAt: nowIso,
   };
 
-  const formattedSub = formatSaasSubscription(nextSubscriptionItem, now);
+  const formattedSub = formatSaasSubscription(
+    {
+      ...(gymProfile || { gymId }),
+      ...nextGymSubFields,
+    },
+    now
+  );
   const resultPayload = {
     alreadyCommitted: false,
     subscription: formattedSub,
     payment: formattedPayment,
   };
+
+  const targetOwnerId = gymProfile?.ownerId || activatedByUserId;
+  const userSyncItem = await buildUserSubscriptionSyncItem({
+    docClient,
+    usersTableName,
+    userId: targetOwnerId,
+    subscription: formattedSub,
+    nowIso,
+  });
 
   const transactItems = [
     {
@@ -460,15 +522,32 @@ export async function commitRazorpayPaymentTransaction({
       },
     },
     {
-      Put: {
-        TableName: saasTableName,
-        Item: nextSubscriptionItem,
-        ...(existingSub
-          ? {
-              ConditionExpression: 'updatedAt = :prevUpdatedAt',
-              ExpressionAttributeValues: { ':prevUpdatedAt': existingSub.updatedAt },
-            }
-          : { ConditionExpression: 'attribute_not_exists(PK)' }),
+      Update: {
+        TableName: gymsTableName,
+        Key: keys.gymProfile(gymId),
+        UpdateExpression:
+          'SET hasSubscription = :hasSub, subscriptionStatus = :subStatus, subscriptionPlanCode = :planCode, subscriptionPlanName = :planName, subscriptionStartedAt = :pStart, subscriptionExpiresAt = :pEnd, subscriptionBillingMode = :bMode, subscriptionAmountInr = :amtInr, subscriptionAmountPaise = :amtPaise, subscriptionCurrency = :curr, subscriptionAutoRenew = :autoRenew, subscriptionCancelAtPeriodEnd = :cancelAtEnd, razorpaySubscriptionId = :rzpSubId, razorpayPlanId = :rzpPlanId, lastPaymentId = :lastPayId, lastPaymentSnapshot = :lastPaySnap, subscriptionActivatedByUserId = :actBy, updatedAt = :now',
+        ...(gymProfile ? { ConditionExpression: 'attribute_exists(PK)' } : {}),
+        ExpressionAttributeValues: {
+          ':hasSub': true,
+          ':subStatus': SAAS_SUBSCRIPTION_STATUS.ACTIVE,
+          ':planCode': planCode,
+          ':planName': planName,
+          ':pStart': periodStart,
+          ':pEnd': periodEnd,
+          ':bMode': billingMode,
+          ':amtInr': expectedPriceInr,
+          ':amtPaise': expectedAmountPaise,
+          ':curr': currency,
+          ':autoRenew': billingMode === 'SUBSCRIPTION',
+          ':cancelAtEnd': false,
+          ':rzpSubId': razorpaySubscriptionId,
+          ':rzpPlanId': razorpayPlanId,
+          ':lastPayId': paymentEntity.id,
+          ':lastPaySnap': formattedPayment,
+          ':actBy': activatedByUserId,
+          ':now': nowIso,
+        },
       },
     },
     {
@@ -528,10 +607,14 @@ export async function commitRazorpayPaymentTransaction({
         requestHash: idempotencyLock.requestHash,
         statusCode: 200,
         data: resultPayload,
-        message: 'Fitnix subscription activated successfully',
+        message: 'Deadlift subscription activated successfully',
         nowIso,
       })
     );
+  }
+
+  if (userSyncItem) {
+    transactItems.push(userSyncItem);
   }
 
   try {
@@ -541,13 +624,13 @@ export async function commitRazorpayPaymentTransaction({
     if (err?.name === 'TransactionCanceledException') {
       const reasons = err?.CancellationReasons || [];
       if (reasons[0]?.Code === 'ConditionalCheckFailed') {
-        const latestSubRes = await docClient.send(
-          new GetCommand({ TableName: saasTableName, Key: keys.saasSubscription(gymId) })
+        const latestGymRes = await docClient.send(
+          new GetCommand({ TableName: gymsTableName, Key: keys.gymProfile(gymId) })
         );
         return {
           alreadyCommitted: true,
-          subscription: formatSaasSubscription(latestSubRes?.Item || null, now),
-          payment: latestSubRes?.Item?.lastPaymentSnapshot || formattedPayment,
+          subscription: formatSaasSubscription(latestGymRes?.Item || null, now),
+          payment: latestGymRes?.Item?.lastPaymentSnapshot || formattedPayment,
         };
       }
       throw new AppError(

@@ -1,8 +1,8 @@
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import {
+  getAttendanceTableName,
   getDocClient,
-  getGymCoreTableName,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import { withHandler } from '../../../_shared/middleware/auth.mjs';
@@ -37,7 +37,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
     assertValidDateRange(startDate, endDate);
 
     const db = docClient || getDocClient();
-    const tableName = getGymCoreTableName();
+    const attendanceTableName = getAttendanceTableName();
 
     const items = [];
     let cursor;
@@ -46,7 +46,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
       try {
         res = await db.send(
           new QueryCommand({
-            TableName: tableName,
+            TableName: attendanceTableName,
             IndexName: 'GSI1',
             KeyConditionExpression: 'GSI1PK = :pk AND GSI1SK BETWEEN :startSk AND :endSk',
             ExpressionAttributeValues: {
