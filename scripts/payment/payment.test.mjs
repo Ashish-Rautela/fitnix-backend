@@ -917,3 +917,37 @@ test('authorizeGymAccess fetches user membership and gym profile concurrently an
     delete process.env.ENFORCE_SAAS_SUBSCRIPTION;
   }
 });
+
+test('getBillingOverview reports TEST vs LIVE gatewayMode without exposing keyId or secrets', async () => {
+  clearRazorpayConfigCache();
+  const db = createTransactionalDb([
+    ['USER#user-OWNER|GYM#gym-1', { PK: 'USER#user-OWNER', SK: 'GYM#gym-1', userId: 'user-OWNER', gymId: 'gym-1', role: ROLES.OWNER, status: STATUS.ACTIVE }],
+    ['GYM#gym-1|PROFILE', { PK: 'GYM#gym-1', SK: 'PROFILE', entityType: ENTITY_TYPES.GYM, gymId: 'gym-1', subscriptionStatus: SAAS_SUBSCRIPTION_STATUS.NONE }],
+  ]);
+
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_demo123';
+  process.env.RAZORPAY_KEY_SECRET = 'sec_demo123';
+  try {
+    const testOverview = parseBody(await getBillingHandler({ docClient: db })(authEvent({ role: ROLES.OWNER }))).data;
+    assert.equal(testOverview.gatewayConfigured, true);
+    assert.equal(testOverview.gatewayMode, 'TEST');
+    assert.equal(JSON.stringify(testOverview).includes('rzp_test_demo123'), false);
+
+    clearRazorpayConfigCache();
+    process.env.RAZORPAY_KEY_ID = 'rzp_live_demo123';
+    const liveOverview = parseBody(await getBillingHandler({ docClient: db })(authEvent({ role: ROLES.OWNER }))).data;
+    assert.equal(liveOverview.gatewayConfigured, true);
+    assert.equal(liveOverview.gatewayMode, 'LIVE');
+
+    clearRazorpayConfigCache();
+    delete process.env.RAZORPAY_KEY_ID;
+    delete process.env.RAZORPAY_KEY_SECRET;
+    const unconfiguredOverview = parseBody(await getBillingHandler({ docClient: db })(authEvent({ role: ROLES.OWNER }))).data;
+    assert.equal(unconfiguredOverview.gatewayConfigured, false);
+    assert.equal(unconfiguredOverview.gatewayMode, null);
+  } finally {
+    clearRazorpayConfigCache();
+    delete process.env.RAZORPAY_KEY_ID;
+    delete process.env.RAZORPAY_KEY_SECRET;
+  }
+});

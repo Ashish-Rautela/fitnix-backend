@@ -69,6 +69,11 @@ export function createHandler({ docClient, secretsClient } = {}) {
     }
 
     const gatewayConfigured = Boolean(gatewayConfig);
+    const gatewayMode = gatewayConfig
+      ? gatewayConfig.keyId.startsWith('rzp_test_')
+        ? 'TEST'
+        : 'LIVE'
+      : null;
     let checkoutMode = 'ORDER';
     if (gatewayConfig) {
       const basicPlan = catalog.find((p) => p.planCode === 'BASIC');
@@ -89,6 +94,7 @@ export function createHandler({ docClient, secretsClient } = {}) {
       role: access.role,
       canManageBilling: access.role === ROLES.OWNER || access.role === ROLES.ADMIN,
       gatewayConfigured,
+      gatewayMode,
       checkoutMode,
       plans,
       subscription: formatSaasSubscription(gymRes?.Item),
