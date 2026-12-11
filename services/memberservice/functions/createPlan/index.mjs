@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { PutCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { ENTITY_TYPES, MEMBER_ADMIN_ROLES, STATUS } from '../../../_shared/constants/roles.mjs';
 import {
   formatPlan,
   getDocClient,
+  getGymsTableName,
   getMembersTableName,
   keys,
   mapDynamoError,
@@ -46,10 +47,19 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       integer: true,
     });
     const price = validatePositiveNumber(body.price, 'price', { min: 0, max: 10000000 });
+    let resolvedGymCurrency = null;
+    if (body.currency === undefined || body.currency === null || body.currency === '') {
+      const settingsRes = await db
+        .send(new GetCommand({ TableName: getGymsTableName(), Key: keys.gymSettings(gymId) }))
+        .catch(() => null);
+      if (typeof settingsRes?.Item?.currency === 'string' && settingsRes.Item.currency.trim()) {
+        resolvedGymCurrency = settingsRes.Item.currency.trim().toUpperCase();
+      }
+    }
     const currency =
       body.currency !== undefined && body.currency !== null && body.currency !== ''
         ? validateCurrency(body.currency)
-        : 'USD';
+        : resolvedGymCurrency || 'INR';
     const description =
       body.description !== undefined && body.description !== null && body.description !== ''
         ? validateNonEmptyString(body.description, 'description', { min: 1, max: 500 })

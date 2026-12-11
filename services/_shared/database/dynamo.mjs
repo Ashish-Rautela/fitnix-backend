@@ -252,17 +252,27 @@ export function formatGymProfile(item, now = new Date()) {
   };
 }
 
-export function formatGymSettings(item) {
+export function formatGymSettings(
+  item,
+  { includeDefaultPassword = false, defaultGymName = null } = {}
+) {
   if (!item) return null;
-  return {
+  const usingCustom = Boolean(item.defaultMemberPasswordHash);
+  const formatted = {
     gymId: item.gymId,
     timezone: item.timezone || 'UTC',
     currency: item.currency || 'USD',
     checkinMode: item.checkinMode || 'QR_AND_MANUAL',
     autoRenewReminderDays: item.autoRenewReminderDays ?? 7,
-    usingCustomDefaultMemberPassword: Boolean(item.defaultMemberPasswordHash),
+    usingCustomDefaultMemberPassword: usingCustom,
     updatedAt: item.updatedAt ?? null,
   };
+  if (includeDefaultPassword) {
+    formatted.defaultMemberPassword = usingCustom
+      ? item.defaultMemberPassword ?? null
+      : defaultGymName ?? null;
+  }
+  return formatted;
 }
 
 export function formatStaff(item) {

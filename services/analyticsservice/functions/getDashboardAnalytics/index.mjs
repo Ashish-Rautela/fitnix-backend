@@ -1,4 +1,4 @@
-import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
 import {
   LEAD_STATUS,
@@ -11,9 +11,11 @@ import {
   formatMember,
   getAttendanceTableName,
   getDocClient,
+  getGymsTableName,
   getLeadsTableName,
   getMembersTableName,
   getStaffTableName,
+  keys,
   mapDynamoError,
 } from '../../../_shared/database/dynamo.mjs';
 import {
@@ -92,6 +94,7 @@ export function computeDashboardMetrics({
   attendanceItems = [],
   staffItems = [],
   leadItems = [],
+  gymCurrency = null,
   days = 30,
   now = new Date(),
 }) {
@@ -206,12 +209,18 @@ export function computeDashboardMetrics({
     }
   }
 
+  const primaryCurrency =
+    gymCurrency ||
+    planItems[0]?.currency ||
+    nonArchivedMembers.find((m) => m.currency)?.currency ||
+    'INR';
+
   const planBreakdown = planItems
     .map((p) => ({
       planId: p.planId,
       planName: p.name,
       price: p.price,
-      currency: p.currency || 'USD',
+      currency: p.currency || primaryCurrency,
       status: p.status || STATUS.ACTIVE,
       activeMembers: planActiveCountMap.get(p.planId) || 0,
       revenue: Number((planRevenueMap.get(p.planId) || 0).toFixed(2)),
@@ -257,11 +266,6 @@ export function computeDashboardMetrics({
     totalMembers === 0
       ? 0
       : Number(((activeAttendees30d.size / totalMembers) * 100).toFixed(1));
-
-  const primaryCurrency =
-    planItems[0]?.currency ||
-    nonArchivedMembers.find((m) => m.currency)?.currency ||
-    'USD';
 
   // CRM Leads summary
   const leadsByStatus = Object.fromEntries(Object.values(LEAD_STATUS).map((s) => [s, 0]));
@@ -350,6 +354,7 @@ export function createHandler({ docClient, getNow = () => new Date() } = {}) {
     }
 
     const db = docClient || getDocClient();
+    const gymsTableName = getGymsTableName();
     const membersTableName = getMembersTableName();
     const attendanceTableName = getAttendanceTableName();
     const staffTableName = getStaffTableName();
@@ -374,8 +379,9 @@ export function createHandler({ docClient, getNow = () => new Date() } = {}) {
     let attendanceItems;
     let staffItems;
     let leadItems;
+    let gymSettingsRes;
     try {
-      [memberItems, planItems, membershipItems, attendanceItems, staffItems, leadItems] =
+      [memberItems, planItems, membershipItems, attendanceItems, staffItems, leadItems, gymSettingsRes] =
         await Promise.all([
           queryPartitionPrefix(db, membersTableName, pk, 'MEMBER#'),
           queryPartitionPrefix(db, membersTableName, pk, 'PLAN#'),
@@ -383,10 +389,18 @@ export function createHandler({ docClient, getNow = () => new Date() } = {}) {
           queryAttendanceWindow(db, attendanceTableName, pk, attendanceStartIso, todayIso),
           queryPartitionPrefix(db, staffTableName, pk, 'STAFF#'),
           queryPartitionPrefix(db, leadsTableName, pk, 'LEAD#'),
+          db
+            .send(new GetCommand({ TableName: gymsTableName, Key: keys.gymSettings(gymId) }))
+            .catch(() => null),
         ]);
     } catch (err) {
       throw mapDynamoError(err);
     }
+
+    const gymCurrency =
+      typeof gymSettingsRes?.Item?.currency === 'string' && gymSettingsRes.Item.currency.trim()
+        ? gymSettingsRes.Item.currency.trim().toUpperCase()
+        : null;
 
     const analytics = computeDashboardMetrics({
       memberItems,
@@ -395,6 +409,7 @@ export function createHandler({ docClient, getNow = () => new Date() } = {}) {
       attendanceItems,
       staffItems,
       leadItems,
+      gymCurrency,
       days,
       now,
     });

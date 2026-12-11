@@ -47,6 +47,9 @@ test('createMember hashes gym name as default password and never exposes passwor
         if (PK === 'USER#owner-1' && SK === 'GYM#gym-1') {
           return { Item: { gymId: 'gym-1', role: ROLES.OWNER, status: STATUS.ACTIVE } };
         }
+        if (PK === 'USER#admin-1' && SK === 'GYM#gym-1') {
+          return { Item: { gymId: 'gym-1', role: ROLES.ADMIN, status: STATUS.ACTIVE } };
+        }
         if (PK === 'GYM#gym-1' && SK === 'PROFILE') {
           return { Item: { gymId: 'gym-1', gymName: 'Iron Forge' } };
         }
@@ -151,6 +154,9 @@ test('memberLogin authenticates by phone + password, supports legacy fallback, a
   assert.equal(okLogin.statusCode, 200);
   const loginBody = parseBody(okLogin);
   assert.ok(loginBody.data.token);
+  assert.equal(loginBody.data.expiresIn, 5 * 365 * 24 * 60 * 60);
+  const tokenPayload = JSON.parse(Buffer.from(loginBody.data.token.split('.')[1], 'base64url').toString('utf8'));
+  assert.equal(tokenPayload.exp - tokenPayload.iat, 5 * 365 * 24 * 60 * 60);
   assert.equal(loginBody.data.mustChangePassword, true);
 
   const getSelfHandler = createGetMemberSelf({ docClient: db });
@@ -196,6 +202,9 @@ test('owner can customize default member password, reset to gym name, and reset 
         if (PK === 'USER#owner-1' && SK === 'GYM#gym-1') {
           return { Item: { gymId: 'gym-1', role: ROLES.OWNER, status: STATUS.ACTIVE } };
         }
+        if (PK === 'USER#admin-1' && SK === 'GYM#gym-1') {
+          return { Item: { gymId: 'gym-1', role: ROLES.ADMIN, status: STATUS.ACTIVE } };
+        }
         if (PK === 'GYM#gym-1' && SK === 'SETTINGS') return { Item: settingsItem };
         if (PK === 'GYM#gym-1' && SK === 'PROFILE') {
           return { Item: { gymId: 'gym-1', gymName: 'Iron Forge' } };
@@ -210,6 +219,7 @@ test('owner can customize default member password, reset to gym name, and reset 
           } else {
             settingsItem = {
               defaultMemberPasswordHash: cmd.input.ExpressionAttributeValues[':hash'],
+              defaultMemberPassword: cmd.input.ExpressionAttributeValues[':pwd'],
               defaultMemberPasswordUpdatedAt: cmd.input.ExpressionAttributeValues[':now'],
             };
           }
@@ -225,12 +235,23 @@ test('owner can customize default member password, reset to gym name, and reset 
   const defaultPwdHandler = createDefaultPassword({ docClient: db });
   const getInitial = await defaultPwdHandler(ownerEvent({ method: 'GET' }));
   assert.equal(parseBody(getInitial).data.usingCustomDefault, false);
+  assert.equal(parseBody(getInitial).data.defaultPassword, 'Iron Forge');
 
   const setCustom = await defaultPwdHandler(
     ownerEvent({ method: 'PUT', body: { defaultPassword: 'GymDefault#2026' } })
   );
   assert.equal(setCustom.statusCode, 200);
   assert.equal(parseBody(setCustom).data.usingCustomDefault, true);
+  assert.equal(parseBody(setCustom).data.defaultPassword, 'GymDefault#2026');
+
+  const getCustomOwner = await defaultPwdHandler(ownerEvent({ method: 'GET' }));
+  assert.equal(parseBody(getCustomOwner).data.defaultPassword, 'GymDefault#2026');
+
+  const adminEvent = ownerEvent({ method: 'GET' });
+  adminEvent.requestContext.authorizer.jwt.claims.sub = 'admin-1';
+  const getCustomAdmin = await defaultPwdHandler(adminEvent);
+  assert.equal(parseBody(getCustomAdmin).data.usingCustomDefault, true);
+  assert.equal(parseBody(getCustomAdmin).data.defaultPassword, undefined);
 
   const resetHandler = createResetPassword({ docClient: db });
   const resetRes = await resetHandler(ownerEvent({ memberId: 'mem-1', method: 'POST' }));
@@ -243,6 +264,7 @@ test('owner can customize default member password, reset to gym name, and reset 
   );
   assert.equal(revertRes.statusCode, 200);
   assert.equal(parseBody(revertRes).data.usingCustomDefault, false);
+  assert.equal(parseBody(revertRes).data.defaultPassword, 'Iron Forge');
 });
 
 test('existing pending member immediately accepts newly updated gym default password and all +91/non-+91 phone formats', async () => {
@@ -257,6 +279,9 @@ test('existing pending member immediately accepts newly updated gym default pass
         const { PK, SK } = cmd.input.Key;
         if (PK === 'USER#owner-1' && SK === 'GYM#gym-1') {
           return { Item: { gymId: 'gym-1', role: ROLES.OWNER, status: STATUS.ACTIVE } };
+        }
+        if (PK === 'USER#admin-1' && SK === 'GYM#gym-1') {
+          return { Item: { gymId: 'gym-1', role: ROLES.ADMIN, status: STATUS.ACTIVE } };
         }
         if (PK === 'GYM#gym-1' && SK === 'SETTINGS') return { Item: settingsItem };
         if (PK === 'GYM#gym-1' && SK === 'PROFILE') {
@@ -287,6 +312,7 @@ test('existing pending member immediately accepts newly updated gym default pass
           } else {
             settingsItem = {
               defaultMemberPasswordHash: cmd.input.ExpressionAttributeValues[':hash'],
+              defaultMemberPassword: cmd.input.ExpressionAttributeValues[':pwd'],
               defaultMemberPasswordUpdatedAt: cmd.input.ExpressionAttributeValues[':now'],
             };
           }

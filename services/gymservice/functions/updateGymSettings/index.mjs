@@ -37,7 +37,7 @@ export function createHandler({ docClient } = {}) {
     const db = docClient || getDocClient();
     const gymsTableName = getGymsTableName();
 
-    await authorizeGymAccess({
+    const access = await authorizeGymAccess({
       docClient: db,
       userId: auth.userId,
       gymId,
@@ -93,6 +93,7 @@ export function createHandler({ docClient } = {}) {
     if (body.defaultMemberPassword !== undefined) {
       if (body.defaultMemberPassword === null || body.defaultMemberPassword === '') {
         updates.defaultMemberPasswordHash = null;
+        updates.defaultMemberPassword = null;
         updates.defaultMemberPasswordUpdatedAt = null;
       } else {
         const cleanPass = validateDefaultMemberPassword(
@@ -100,6 +101,7 @@ export function createHandler({ docClient } = {}) {
           'defaultMemberPassword'
         );
         updates.defaultMemberPasswordHash = hashPassword(cleanPass);
+        updates.defaultMemberPassword = cleanPass;
         updates.defaultMemberPasswordUpdatedAt = new Date().toISOString();
       }
     }
@@ -136,7 +138,15 @@ export function createHandler({ docClient } = {}) {
 
     logger.info('Gym settings updated', { gymId, updatedBy: auth.userId });
 
-    return ok({ settings: formatGymSettings(updatedRes.Attributes) }, 'Gym settings updated successfully');
+    return ok(
+      {
+        settings: formatGymSettings(updatedRes.Attributes, {
+          includeDefaultPassword: access.role === ROLES.OWNER,
+          defaultGymName: gymRes.Item.gymName || null,
+        }),
+      },
+      'Gym settings updated successfully'
+    );
   });
 }
 

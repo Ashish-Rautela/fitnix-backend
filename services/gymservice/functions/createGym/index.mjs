@@ -221,7 +221,10 @@ export function createHandler({ docClient, generateId = randomUUID } = {}) {
       {
         gym: formatGymProfile(gymProfileItem),
         membership: formatUserGym(userGymItem),
-        settings: formatGymSettings(gymSettingsItem),
+        settings: formatGymSettings(gymSettingsItem, {
+          includeDefaultPassword: true,
+          defaultGymName: gymName,
+        }),
       },
       'Gym created successfully'
     );

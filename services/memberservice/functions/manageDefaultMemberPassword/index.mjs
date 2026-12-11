@@ -1,5 +1,5 @@
 import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { ENTITY_TYPES, MEMBER_ADMIN_ROLES } from '../../../_shared/constants/roles.mjs';
+import { ENTITY_TYPES, MEMBER_ADMIN_ROLES, ROLES } from '../../../_shared/constants/roles.mjs';
 import {
   getDocClient,
   getGymsTableName,
@@ -32,12 +32,13 @@ export function createHandler({ docClient } = {}) {
     const db = docClient || getDocClient();
     const gymsTableName = getGymsTableName();
 
-    await authorizeGymAccess({
+    const access = await authorizeGymAccess({
       docClient: db,
       userId: auth.userId,
       gymId,
       allowedRoles: MEMBER_ADMIN_ROLES,
     });
+    const isOwner = access.role === ROLES.OWNER;
 
     if (method === 'GET') {
       const info = await resolveGymDefaultPassword({ docClient: db, gymsTableName, gymId });
@@ -46,6 +47,7 @@ export function createHandler({ docClient } = {}) {
           gymId,
           gymName: info.gymName,
           usingCustomDefault: info.usingCustomDefault,
+          ...(isOwner ? { defaultPassword: info.defaultPassword } : {}),
           updatedAt: info.updatedAt,
         },
         'Default member password settings retrieved successfully'
@@ -62,7 +64,7 @@ export function createHandler({ docClient } = {}) {
             TableName: gymsTableName,
             Key: keys.gymSettings(gymId),
             UpdateExpression:
-              'REMOVE defaultMemberPasswordHash, defaultMemberPasswordUpdatedAt SET updatedAt = :now, updatedBy = :by',
+              'REMOVE defaultMemberPasswordHash, defaultMemberPassword, defaultMemberPasswordUpdatedAt SET updatedAt = :now, updatedBy = :by',
             ExpressionAttributeValues: {
               ':now': now,
               ':by': auth.userId,
@@ -73,10 +75,15 @@ export function createHandler({ docClient } = {}) {
         throw mapDynamoError(err);
       }
 
+      const info = isOwner
+        ? await resolveGymDefaultPassword({ docClient: db, gymsTableName, gymId })
+        : null;
+
       return ok(
         {
           gymId,
           usingCustomDefault: false,
+          ...(isOwner ? { defaultPassword: info?.gymName || null } : {}),
           updatedAt: now,
         },
         'Default member password reset to gym name'
@@ -95,11 +102,12 @@ export function createHandler({ docClient } = {}) {
           TableName: gymsTableName,
           Key: keys.gymSettings(gymId),
           UpdateExpression:
-            'SET entityType = :et, gymId = :gid, defaultMemberPasswordHash = :hash, defaultMemberPasswordUpdatedAt = :now, updatedAt = :now, updatedBy = :by',
+            'SET entityType = :et, gymId = :gid, defaultMemberPasswordHash = :hash, defaultMemberPassword = :pwd, defaultMemberPasswordUpdatedAt = :now, updatedAt = :now, updatedBy = :by',
           ExpressionAttributeValues: {
             ':et': ENTITY_TYPES.GYM_SETTINGS,
             ':gid': gymId,
             ':hash': passwordHash,
+            ':pwd': defaultPassword,
             ':now': now,
             ':by': auth.userId,
           },
@@ -113,6 +121,7 @@ export function createHandler({ docClient } = {}) {
       {
         gymId,
         usingCustomDefault: true,
+        ...(isOwner ? { defaultPassword } : {}),
         updatedAt: now,
       },
       'Default member password updated successfully'

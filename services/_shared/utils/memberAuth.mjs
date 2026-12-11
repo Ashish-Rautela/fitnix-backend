@@ -6,7 +6,17 @@ import { getGymsTableName, keys, mapDynamoError } from '../database/dynamo.mjs';
 import { AppError } from './response.mjs';
 
 const SCRYPT_KEYLEN = 64;
-const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+// Keep member sessions valid long-term (5 years by default) so daily QR check-ins stay frictionless.
+// Status/active checks still hit DynamoDB on each request.
+const DEFAULT_TOKEN_TTL_SECONDS = 5 * 365 * 24 * 60 * 60;
+
+function resolveTokenTtlSeconds() {
+  const configured = Number(process.env.MEMBER_TOKEN_TTL_SECONDS);
+  if (Number.isFinite(configured) && configured > 0) {
+    return Math.floor(configured);
+  }
+  return DEFAULT_TOKEN_TTL_SECONDS;
+}
 
 let cachedSecretsClient;
 let cachedJwtSecret;
@@ -92,7 +102,7 @@ function base64UrlDecode(str) {
 
 export async function signMemberToken(
   { memberId, gymId, phone },
-  { ttlSeconds = TOKEN_TTL_SECONDS, secretsClient } = {}
+  { ttlSeconds = resolveTokenTtlSeconds(), secretsClient } = {}
 ) {
   const secret = await getMemberJwtSecret(secretsClient);
   const now = Math.floor(Date.now() / 1000);
@@ -203,6 +213,7 @@ export async function resolveGymDefaultPassword({
   if (settings?.defaultMemberPasswordHash) {
     return {
       passwordHash: settings.defaultMemberPasswordHash,
+      defaultPassword: settings.defaultMemberPassword ?? null,
       usingCustomDefault: true,
       gymName: profile?.gymName || null,
       updatedAt: settings.defaultMemberPasswordUpdatedAt || settings.updatedAt || null,
@@ -212,6 +223,7 @@ export async function resolveGymDefaultPassword({
   if (profile?.gymName) {
     return {
       passwordHash: hashPassword(profile.gymName),
+      defaultPassword: profile.gymName,
       usingCustomDefault: false,
       gymName: profile.gymName,
       updatedAt: null,
@@ -220,6 +232,7 @@ export async function resolveGymDefaultPassword({
 
   return {
     passwordHash: null,
+    defaultPassword: null,
     usingCustomDefault: false,
     gymName: null,
     updatedAt: null,

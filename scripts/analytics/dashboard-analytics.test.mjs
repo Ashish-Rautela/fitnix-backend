@@ -194,3 +194,38 @@ test('analyticsservice template.yaml is valid SAM structure with read-only IAM',
   const fileRel = handlers[0][1].replace(/^analyticsservice\//, '').replace(/\.handler$/, '.mjs');
   assert.ok(existsSync(join(ANALYTICS_DIR, fileRel)));
 });
+
+test('getDashboardAnalytics uses gym settings currency when no plans exist yet', async () => {
+  const fixedNow = new Date('2026-12-01T10:00:00.000Z');
+  const db = {
+    send: async (cmd) => {
+      if (cmd.constructor.name === 'GetCommand') {
+        if (cmd.input.Key?.SK === 'SETTINGS') {
+          return { Item: { gymId: 'gym-1', currency: 'INR' } };
+        }
+        return { Item: { gymId: 'gym-1', role: ROLES.OWNER, status: STATUS.ACTIVE } };
+      }
+      return { Items: [] };
+    },
+  };
+
+  const handler = createHandler({ docClient: db, getNow: () => fixedNow });
+  const res = await handler({
+    pathParameters: { gymId: 'gym-1' },
+    queryStringParameters: { days: '7' },
+    requestContext: {
+      authorizer: {
+        jwt: {
+          claims: {
+            sub: 'owner-1',
+            aud: 'test-client-id',
+            exp: Math.floor(Date.now() / 1000) + 3600,
+          },
+        },
+      },
+    },
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(parseBody(res).data.revenue.currency, 'INR');
+});

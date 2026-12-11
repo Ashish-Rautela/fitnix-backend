@@ -106,6 +106,7 @@ test('createGym creates additional branch atomically and requires completed onbo
 test('getGym, updateGym (with gymName sync), and updateGymSettings enforce RBAC and persist updates', async () => {
   const userGyms = new Map([
     ['USER#owner-1|GYM#gym-1', { userId: 'owner-1', gymId: 'gym-1', gymName: 'Old Gym', role: ROLES.OWNER, status: STATUS.ACTIVE }],
+    ['USER#admin-1|GYM#gym-1', { userId: 'admin-1', gymId: 'gym-1', gymName: 'Old Gym', role: ROLES.ADMIN, status: STATUS.ACTIVE }],
     ['USER#staff-1|GYM#gym-1', { userId: 'staff-1', gymId: 'gym-1', gymName: 'Old Gym', role: ROLES.STAFF, status: STATUS.ACTIVE }],
   ]);
 
@@ -176,10 +177,15 @@ test('getGym, updateGym (with gymName sync), and updateGymSettings enforce RBAC 
     },
   };
 
-  // Staff can read gym, cannot update gym or settings
+  // Staff can read gym, cannot update gym or settings, and never sees defaultMemberPassword
   const staffGet = await getGymHandler({ docClient: db })(authEvent({ userId: 'staff-1', gymId: 'gym-1' }));
   assert.equal(staffGet.statusCode, 200);
   assert.equal(parseBody(staffGet).data.gym.gymName, 'Old Gym');
+  assert.equal(parseBody(staffGet).data.settings.defaultMemberPassword, undefined);
+
+  const adminGet = await getGymHandler({ docClient: db })(authEvent({ userId: 'admin-1', gymId: 'gym-1' }));
+  assert.equal(adminGet.statusCode, 200);
+  assert.equal(parseBody(adminGet).data.settings.defaultMemberPassword, undefined);
 
   const staffUpdate = await updateGymHandler({ docClient: db })(
     authEvent({ userId: 'staff-1', gymId: 'gym-1', method: 'PATCH', body: { gymName: 'Hacked' } })
@@ -200,7 +206,7 @@ test('getGym, updateGym (with gymName sync), and updateGymSettings enforce RBAC 
   assert.equal(userGyms.get('USER#owner-1|GYM#gym-1').gymName, 'Fitnix HQ');
   assert.equal(userGyms.get('USER#staff-1|GYM#gym-1').gymName, 'Fitnix HQ');
 
-  // Owner updates settings + custom default member password
+  // Owner updates settings + custom default member password -> owner sees it, admin does not
   const settingsRes = await updateGymSettingsHandler({ docClient: db })(
     authEvent({
       userId: 'owner-1',
@@ -218,7 +224,34 @@ test('getGym, updateGym (with gymName sync), and updateGymSettings enforce RBAC 
   assert.equal(settingsData.checkinMode, CHECKIN_MODES.QR_ONLY);
   assert.equal(settingsData.autoRenewReminderDays, 14);
   assert.equal(settingsData.usingCustomDefaultMemberPassword, true);
+  assert.equal(settingsData.defaultMemberPassword, 'welcome-fitnix');
   assert.equal(settingsData.defaultMemberPasswordHash, undefined);
+
+  const ownerGetAfter = await getGymHandler({ docClient: db })(authEvent({ userId: 'owner-1', gymId: 'gym-1' }));
+  assert.equal(parseBody(ownerGetAfter).data.settings.defaultMemberPassword, 'welcome-fitnix');
+
+  const adminSettingsRes = await updateGymSettingsHandler({ docClient: db })(
+    authEvent({
+      userId: 'admin-1',
+      gymId: 'gym-1',
+      method: 'PATCH',
+      body: { checkinMode: CHECKIN_MODES.QR_AND_MANUAL },
+    })
+  );
+  assert.equal(adminSettingsRes.statusCode, 200);
+  assert.equal(parseBody(adminSettingsRes).data.settings.defaultMemberPassword, undefined);
+
+  const clearedRes = await updateGymSettingsHandler({ docClient: db })(
+    authEvent({
+      userId: 'owner-1',
+      gymId: 'gym-1',
+      method: 'PATCH',
+      body: { defaultMemberPassword: null },
+    })
+  );
+  assert.equal(clearedRes.statusCode, 200);
+  assert.equal(parseBody(clearedRes).data.settings.usingCustomDefaultMemberPassword, false);
+  assert.equal(parseBody(clearedRes).data.settings.defaultMemberPassword, 'Fitnix HQ');
 });
 
 test('gymservice template.yaml has valid SAM structure and no forbidden folders', () => {

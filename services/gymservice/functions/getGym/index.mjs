@@ -1,6 +1,6 @@
 import { GetCommand } from '@aws-sdk/lib-dynamodb';
 import { ERROR_CODES } from '../../../_shared/constants/errors.mjs';
-import { ROLE_LIST } from '../../../_shared/constants/roles.mjs';
+import { ROLES, ROLE_LIST } from '../../../_shared/constants/roles.mjs';
 import {
   formatGymProfile,
   formatGymSettings,
@@ -49,7 +49,10 @@ export function createHandler({ docClient } = {}) {
 
     return ok({
       gym: formatGymProfile(profileRes.Item),
-      settings: formatGymSettings(settingsRes?.Item || { gymId }),
+      settings: formatGymSettings(settingsRes?.Item || { gymId }, {
+        includeDefaultPassword: access.role === ROLES.OWNER,
+        defaultGymName: profileRes.Item.gymName || null,
+      }),
       role: access.role,
     });
   });
